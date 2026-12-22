@@ -98,7 +98,7 @@ export default function Home() {
       <header className="topbar">
         <img src="/logo.jpg" alt="WebXArtist logo" />
         <div className="brand"><b>WebXArtist</b><span>Fees &amp; Invoice Manager</span></div>
-        <button className="burger" aria-label="Menu" onClick={() => setMenuOpen(!menuOpen)}>☰</button>
+        <button className="burger" type="button" aria-label={menuOpen ? 'Close menu' : 'Open menu'} aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? '✕' : '☰'}</button>
         <nav className={'nav' + (menuOpen ? ' open' : '')}>
           {tabs.map(([k, label]) => (
             <button key={k} className={tab === k ? 'active' : ''} onClick={() => { setTab(k); setMenuOpen(false); setDoc(null); }}>{label}</button>
@@ -138,7 +138,7 @@ export default function Home() {
             onInvoice={(p) => setModal({ type: 'invoice', personId: p.id })} />
         ) : tab === 'invoices' ? (
           <>
-            <div className="row" style={{ justifyContent: 'space-between' }}>
+            <div className="row between">
               <h2 style={{ margin: 0 }}>Invoices</h2>
               <button className="btn" onClick={() => setModal({ type: 'invoice' })}>+ New Invoice</button>
             </div>
@@ -150,13 +150,13 @@ export default function Home() {
           <>
             <h2>Payments &amp; Receipts</h2>
             {data.payments.length === 0 ? <p>No payments recorded yet.</p> : (
-              <table className="table"><thead><tr><th>Receipt</th><th>Name</th><th>Amount</th><th>Date</th><th></th></tr></thead>
+              <div className="table-wrap"><table className="table"><thead><tr><th>Receipt</th><th>Name</th><th>Amount</th><th>Date</th><th>Actions</th></tr></thead>
                 <tbody>{[...data.payments].sort((a, b) => b.id - a.id).map((p) => {
                   const inv = data.invoices.find((i) => i.id === p.invoiceId) || {};
-                  return (<tr key={p.id}><td>{p.receipt}</td><td>{person(inv.personId).name}<div style={{ color: '#64748b', fontSize: 13 }}>{inv.title}</div></td>
-                    <td>{inr(p.amount)}</td><td>{fmtDate(p.date)}</td>
-                    <td><button className="btn small ghost" onClick={() => setDoc({ type: 'receipt', pay: p, inv })}>View Receipt</button></td></tr>);
-                })}</tbody></table>
+                  return (<tr key={p.id}><td data-label="Receipt"><b>{p.receipt}</b></td><td data-label="Name"><span>{person(inv.personId).name}<span className="sub" style={{ display: 'block' }}>{inv.title}</span></span></td>
+                    <td data-label="Amount"><b>{inr(p.amount)}</b></td><td data-label="Date">{fmtDate(p.date)}</td>
+                    <td data-label="Actions" className="cell-actions"><div className="actions"><button className="btn small ghost" onClick={() => setDoc({ type: 'receipt', pay: p, inv })}>View Receipt</button></div></td></tr>);
+                })}</tbody></table></div>
             )}
           </>
         ) : (
@@ -214,7 +214,7 @@ export default function Home() {
 function InvoiceTable({ list, person, paidOf, statusOf, waLink, onPay, onDoc, empty }) {
   if (!list.length) return <p style={{ color: '#64748b' }}>{empty}</p>;
   return (
-    <table className="table">
+    <div className="table-wrap"><table className="table">
       <thead><tr><th>Invoice</th><th>Name</th><th>Due Date</th><th>Balance</th><th>Status</th><th>Actions</th></tr></thead>
       <tbody>
         {list.map((inv) => {
@@ -223,12 +223,12 @@ function InvoiceTable({ list, person, paidOf, statusOf, waLink, onPay, onDoc, em
           const st = statusOf(inv);
           return (
             <tr key={inv.id}>
-              <td><b>{inv.number}</b><div style={{ color: '#64748b', fontSize: 13 }}>{inv.title}</div></td>
-              <td>{p.name}<div style={{ color: '#64748b', fontSize: 13 }}>{p.kind === 'client' ? 'Agency Client' : 'Institute Student'}</div></td>
-              <td>{fmtDate(inv.due)}</td>
-              <td><b>{inr(bal)}</b><div style={{ color: '#64748b', fontSize: 13 }}>of {inr(inv.amount)}</div></td>
-              <td><span className={'pill ' + st}>{st}</span></td>
-              <td><div className="row">
+              <td data-label="Invoice"><span><b>{inv.number}</b><span className="sub" style={{ display: 'block' }}>{inv.title}</span></span></td>
+              <td data-label="Name"><span>{p.name}<span className="sub" style={{ display: 'block' }}>{p.kind === 'client' ? 'Agency Client' : 'Institute Student'}</span></span></td>
+              <td data-label="Due Date">{fmtDate(inv.due)}</td>
+              <td data-label="Balance"><span><b>{inr(bal)}</b><span className="sub" style={{ display: 'block' }}>of {inr(inv.amount)}</span></span></td>
+              <td data-label="Status"><span className={'pill ' + st}>{st}</span></td>
+              <td data-label="Actions" className="cell-actions"><div className="actions">
                 <button className="btn small ghost" onClick={() => onDoc(inv)}>Invoice</button>
                 {bal > 0 && <button className="btn small" onClick={() => onPay(inv)}>Collect</button>}
                 {bal > 0 && <a className="btn small navy" href={waLink(inv)} target="_blank" rel="noreferrer">WhatsApp Reminder</a>}
@@ -237,7 +237,7 @@ function InvoiceTable({ list, person, paidOf, statusOf, waLink, onPay, onDoc, em
           );
         })}
       </tbody>
-    </table>
+    </table></div>
   );
 }
 
@@ -245,7 +245,7 @@ function PeopleList({ kind, data, paidOf, onAdd, onInvoice }) {
   const list = data.people.filter((p) => p.kind === kind);
   return (
     <>
-      <div className="row" style={{ justifyContent: 'space-between' }}>
+      <div className="row between">
         <h2 style={{ margin: 0 }}>{kind === 'student' ? 'Students' : 'Agency Clients'}</h2>
         <button className="btn" onClick={onAdd}>+ Add {kind === 'student' ? 'Student' : 'Client'}</button>
       </div>
@@ -280,11 +280,11 @@ function PersonForm({ kind, save, close }) {
     <form onSubmit={(e) => { e.preventDefault(); if (f.name.trim()) save(f); }}>
       <h3>Add {kind === 'student' ? 'Student' : 'Client'}</h3>
       <label>Full Name *</label><input required value={f.name} onChange={set('name')} placeholder="e.g. Ameen Khan" />
-      <label>WhatsApp Number</label><input value={f.phone} onChange={set('phone')} placeholder="10-digit mobile number" />
+      <label>WhatsApp Number</label><input type="tel" inputMode="tel" autoComplete="tel" value={f.phone} onChange={set('phone')} placeholder="10-digit mobile number" />
       <label>{kind === 'student' ? 'Course' : 'Service'}</label><input value={f.course} onChange={set('course')} placeholder={kind === 'student' ? 'e.g. Web Development' : 'e.g. Website Design'} />
       {kind === 'student' && <><label>Batch</label><input value={f.batch} onChange={set('batch')} placeholder="Morning / Evening" /></>}
       <label>Address</label><input value={f.address} onChange={set('address')} placeholder="Area, Mumbra" />
-      <div className="row" style={{ marginTop: 20 }}>
+      <div className="form-actions">
         <button className="btn" type="submit">Save</button>
         <button className="btn ghost" type="button" onClick={close}>Cancel</button>
       </div>
@@ -304,11 +304,11 @@ function InvoiceForm({ data, presetPerson, save, close }) {
       </select>
       <label>Title *</label><input required value={f.title} onChange={set('title')} placeholder="e.g. Web Development Course Fees" />
       <div className="grid2">
-        <div><label>Total Amount (Rs.) *</label><input required type="number" min="1" value={f.amount} onChange={set('amount')} /></div>
-        <div><label>Monthly Instalments</label><input type="number" min="1" max="24" value={f.count} onChange={set('count')} /></div>
+        <div><label>Total Amount (Rs.) *</label><input required type="number" inputMode="numeric" min="1" value={f.amount} onChange={set('amount')} /></div>
+        <div><label>Monthly Instalments</label><input type="number" inputMode="numeric" min="1" max="24" value={f.count} onChange={set('count')} /></div>
       </div>
       <label>First Due Date</label><input type="date" value={f.due} onChange={set('due')} required />
-      <div className="row" style={{ marginTop: 20 }}>
+      <div className="form-actions">
         <button className="btn" type="submit">Create Invoice</button>
         <button className="btn ghost" type="button" onClick={close}>Cancel</button>
       </div>
@@ -323,12 +323,12 @@ function PaymentForm({ inv, person, balance, save, close }) {
     <form onSubmit={(e) => { e.preventDefault(); save(Number(amt), method); }}>
       <h3>Collect Payment</h3>
       <p style={{ color: '#64748b', marginTop: 6 }}>{person.name} · {inv.number} · Balance {inr(balance)}</p>
-      <label>Amount (Rs.) *</label><input required type="number" min="1" value={amt} onChange={(e) => setAmt(e.target.value)} />
+      <label>Amount (Rs.) *</label><input required type="number" inputMode="numeric" min="1" value={amt} onChange={(e) => setAmt(e.target.value)} />
       <label>Method</label>
       <select value={method} onChange={(e) => setMethod(e.target.value)}>
         <option>Cash</option><option>UPI</option><option>Bank Transfer</option><option>Card</option><option>Other</option>
       </select>
-      <div className="row" style={{ marginTop: 20 }}>
+      <div className="form-actions">
         <button className="btn" type="submit">Record &amp; Make Receipt</button>
         <button className="btn ghost" type="button" onClick={close}>Cancel</button>
       </div>
@@ -343,13 +343,13 @@ function Settings({ data, setData }) {
   return (
     <>
       <h2>Settings</h2>
-      <div className="card" style={{ maxWidth: 640 }}>
+      <div className="card settings-card">
         <p><b>{BUSINESS.name}</b><br />{BUSINESS.address}<br />{BUSINESS.phone} · {BUSINESS.website}</p>
         <label>UPI ID (shown on invoices &amp; WhatsApp reminders)</label>
         <input value={upi} onChange={(e) => setUpi(e.target.value)} placeholder="yourname@upi" />
         <label>Payment Terms</label>
         <textarea rows="3" value={terms} onChange={(e) => setTerms(e.target.value)} />
-        <div className="row" style={{ marginTop: 18 }}>
+        <div className="form-actions">
           <button className="btn" onClick={() => { setData((d) => ({ ...d, settings: { upiId: upi.trim(), terms } })); setSaved(true); }}>Save Settings</button>
           {saved && <span style={{ color: '#0a7d42', fontWeight: 700 }}>Saved ✓</span>}
         </div>
@@ -373,12 +373,12 @@ function Document({ doc, data, person, paidOf, statusOf, back }) {
       </div>
       <div className="doc">
         <div className="doc-head">
-          <div className="row"><img src="/logo.jpg" alt="WebXArtist logo" />
-            <div><b style={{ fontSize: 20 }}>{BUSINESS.name}</b>
-              <div style={{ fontSize: 13, opacity: .9 }}>{BUSINESS.address}<br />{BUSINESS.phone} · {BUSINESS.website}</div></div>
+          <div className="doc-brand"><img src="/logo.jpg" alt="WebXArtist logo" />
+            <div><b>{BUSINESS.name}</b>
+              <div className="sub">{BUSINESS.address}<br />{BUSINESS.phone} · {BUSINESS.website}</div></div>
           </div>
-          <div style={{ textAlign: 'right' }}>
-            <div style={{ fontSize: 24, fontWeight: 800, color: '#f5a400' }}>{isReceipt ? 'RECEIPT' : 'INVOICE'}</div>
+          <div className="doc-title">
+            <div className="big">{isReceipt ? 'RECEIPT' : 'INVOICE'}</div>
             <div>{isReceipt ? doc.pay.receipt : inv.number}</div>
           </div>
         </div>

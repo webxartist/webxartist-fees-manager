@@ -1,0 +1,44 @@
+import { NextResponse } from 'next/server';
+import { getDb, hasMongo } from '../../../lib/mongodb';
+import { SEED } from '../../../lib/seed';
+
+export const dynamic = 'force-dynamic';
+
+// GET /api/state -> whole ledger. Without MONGODB_URI, returns seed sample
+// so the app works before MongoDB Atlas is set up.
+export async function GET() {
+  if (!hasMongo()) {
+    return NextResponse.json({ mode: 'sample', data: SEED });
+  }
+  try {
+    const db = await getDb();
+    const doc = await db.collection('ledger').findOne({ _id: 'main' });
+    if (!doc) {
+      await db.collection('ledger').insertOne({ _id: 'main', data: SEED, updatedAt: new Date() });
+      return NextResponse.json({ mode: 'mongodb', data: SEED });
+    }
+    return NextResponse.json({ mode: 'mongodb', data: doc.data });
+  } catch (e) {
+    return NextResponse.json({ mode: 'sample', data: SEED, error: 'MongoDB connection failed, showing sample data.' });
+  }
+}
+
+// POST /api/state { data } -> save whole ledger to MongoDB.
+export async function POST(req) {
+  const body = await req.json().catch(() => null);
+  if (!body || !body.data) return NextResponse.json({ ok: false, error: 'Missing data' }, { status: 400 });
+  if (!hasMongo()) {
+    return NextResponse.json({ ok: true, mode: 'sample', note: 'MONGODB_URI not set; data kept in browser only.' });
+  }
+  try {
+    const db = await getDb();
+    await db.collection('ledger').updateOne(
+      { _id: 'main' },
+      { $set: { data: body.data, updatedAt: new Date() } },
+      { upsert: true }
+    );
+    return NextResponse.json({ ok: true, mode: 'mongodb' });
+  } catch (e) {
+    return NextResponse.json({ ok: false, error: 'MongoDB save failed.' }, { status: 500 });
+  }
+}

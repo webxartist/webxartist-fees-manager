@@ -1,0 +1,406 @@
+'use client';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { SEED } from '../lib/seed';
+
+const BUSINESS = {
+  name: 'WebXArtist Institute & Agency',
+  address: 'Shop No. 1, Baugh-e-Meher, A Wing, Shibli Nagar, Kalsekar, Mumbra 400612',
+  phone: '+91 81694 13149',
+  website: 'www.webxartist.com',
+};
+
+
+const inr = (n) => 'Rs. ' + Number(n || 0).toLocaleString('en-IN');
+const fmtDate = (d) => (d ? new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }) : '-');
+const todayISO = () => new Date().toISOString().slice(0, 10);
+
+export default function Home() {
+  const [data, setData] = useState(SEED);
+  const [tab, setTab] = useState('dashboard');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [modal, setModal] = useState(null);
+  const [doc, setDoc] = useState(null);
+
+  const [mode, setMode] = useState('sample');
+  const loaded = useRef(false);
+  useEffect(() => {
+    fetch('/api/state').then((r) => r.json()).then((j) => {
+      if (j && j.data) { setData(j.data); setMode(j.mode || 'sample'); }
+      loaded.current = true;
+    }).catch(() => { loaded.current = true; });
+  }, []);
+  useEffect(() => {
+    if (!loaded.current) return;
+    try { localStorage.setItem('webxartist-fees-v1', JSON.stringify(data)); } catch (e) {}
+    const t = setTimeout(() => {
+      fetch('/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data }) }).catch(() => {});
+    }, 600);
+    return () => clearTimeout(t);
+  }, [data]);
+
+  const person = (id) => data.people.find((p) => p.id === id) || {};
+  const paidOf = (invId) => data.payments.filter((p) => p.invoiceId === invId).reduce((s, p) => s + p.amount, 0);
+  const statusOf = (inv) => {
+    const bal = inv.amount - paidOf(inv.id);
+    if (bal <= 0) return 'paid';
+    if (inv.due < todayISO()) return 'overdue';
+    return 'unpaid';
+  };
+
+  const stats = useMemo(() => {
+    let instDue = 0, agencyDue = 0, collected = 0, overdue = 0;
+    const month = todayISO().slice(0, 7);
+    data.invoices.forEach((inv) => {
+      const bal = inv.amount - paidOf(inv.id);
+      if (bal > 0) {
+        if (person(inv.personId).kind === 'client') agencyDue += bal; else instDue += bal;
+        if (inv.due < todayISO()) overdue += 1;
+      }
+    });
+    data.payments.forEach((p) => { if (p.date && p.date.slice(0, 7) === month) collected += p.amount; });
+    return { instDue, agencyDue, total: instDue + agencyDue, collected, overdue };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data]);
+
+  const collectNow = data.invoices
+    .filter((inv) => statusOf(inv) !== 'paid')
+    .sort((a, b) => a.due.localeCompare(b.due));
+
+  function waLink(inv) {
+    const p = person(inv.personId);
+    const bal = inv.amount - paidOf(inv.id);
+    const upi = data.settings.upiId ? `\nPay via UPI: ${data.settings.upiId}` : '';
+    const msg = `Hello ${p.name}, this is WebXArtist Institute & Agency. Your payment of ${inr(bal)} for ${inv.title} (Invoice ${inv.number}) is due on ${fmtDate(inv.due)}. Please pay by the due date.${upi}\nThank you!`;
+    const num = (p.phone || '').replace(/\D/g, '');
+    return `https://wa.me/${num ? (num.length === 10 ? '91' + num : num) : ''}?text=${encodeURIComponent(msg)}`;
+  }
+
+  function exportCSV() {
+    const rows = [['Invoice', 'Name', 'Type', 'Title', 'Amount', 'Paid', 'Balance', 'Due Date', 'Status']];
+    data.invoices.forEach((inv) => {
+      const p = person(inv.personId);
+      rows.push([inv.number, p.name || '', p.kind || '', inv.title, inv.amount, paidOf(inv.id), inv.amount - paidOf(inv.id), inv.due, statusOf(inv)]);
+    });
+    const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    a.download = 'webxartist-fees-export.csv';
+    a.click();
+  }
+
+  const tabs = [
+    ['dashboard', 'Dashboard'], ['students', 'Students'], ['clients', 'Clients'],
+    ['invoices', 'Invoices'], ['payments', 'Payments'], ['settings', 'Settings'],
+  ];
+
+  return (
+    <div>
+      <header className="topbar">
+        <img src="/logo.jpg" alt="WebXArtist logo" />
+        <div className="brand"><b>WebXArtist</b><span>Fees &amp; Invoice Manager</span></div>
+        <button className="burger" aria-label="Menu" onClick={() => setMenuOpen(!menuOpen)}>☰</button>
+        <nav className={'nav' + (menuOpen ? ' open' : '')}>
+          {tabs.map(([k, label]) => (
+            <button key={k} className={tab === k ? 'active' : ''} onClick={() => { setTab(k); setMenuOpen(false); setDoc(null); }}>{label}</button>
+          ))}
+        </nav>
+      </header>
+
+      <main className="wrap">
+        {doc ? (
+          <Document doc={doc} data={data} person={person} paidOf={paidOf} statusOf={statusOf} back={() => setDoc(null)} />
+        ) : tab === 'dashboard' ? (
+          <>
+            <section className="hero rounded-3xl shadow-xl">
+              <h1>WebXArtist Institute &amp; Agency</h1>
+              <p>Student fees, agency invoices, receipts and payment reminders — everything in one place.</p>
+            </section>
+            <div className="cards grid gap-4">
+              <div className="card"><div className="k">Total Outstanding</div><div className="v">{inr(stats.total)}</div><div className="s">Institute + Agency</div></div>
+              <div className="card"><div className="k">Institute Dues</div><div className="v">{inr(stats.instDue)}</div><div className="s">Student fees balance</div></div>
+              <div className="card"><div className="k">Agency Dues</div><div className="v">{inr(stats.agencyDue)}</div><div className="s">Client invoice balance</div></div>
+              <div className="card"><div className="k">Collected This Month</div><div className="v">{inr(stats.collected)}</div><div className="s">{stats.overdue} overdue bill(s)</div></div>
+            </div>
+            <div className="row no-print">
+              <button className="btn" onClick={() => setModal({ type: 'person', kind: 'student' })}>+ Add Student</button>
+              <button className="btn navy" onClick={() => setModal({ type: 'person', kind: 'client' })}>+ Add Client</button>
+              <button className="btn ghost" onClick={() => setModal({ type: 'invoice' })}>+ New Invoice</button>
+              <button className="btn ghost" onClick={exportCSV}>Export CSV (Excel)</button>
+            </div>
+            <h2>Collect Now</h2>
+            <InvoiceTable list={collectNow} person={person} paidOf={paidOf} statusOf={statusOf} waLink={waLink}
+              onPay={(inv) => setModal({ type: 'payment', inv })} onDoc={(inv) => setDoc({ type: 'invoice', inv })} empty="Nothing due. All payments are clear." />
+            <div className="note"><b>Database:</b> {mode === 'mongodb' ? 'Connected to MongoDB Atlas (free tier) — data is saved in the cloud.' : 'Sample mode — connect free MongoDB Atlas (set MONGODB_URI) to save data in the cloud on every device.'} Use Export CSV regularly as backup.</div>
+          </>
+        ) : tab === 'students' || tab === 'clients' ? (
+          <PeopleList kind={tab === 'students' ? 'student' : 'client'} data={data} paidOf={paidOf}
+            onAdd={() => setModal({ type: 'person', kind: tab === 'students' ? 'student' : 'client' })}
+            onInvoice={(p) => setModal({ type: 'invoice', personId: p.id })} />
+        ) : tab === 'invoices' ? (
+          <>
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <h2 style={{ margin: 0 }}>Invoices</h2>
+              <button className="btn" onClick={() => setModal({ type: 'invoice' })}>+ New Invoice</button>
+            </div>
+            <div style={{ height: 14 }} />
+            <InvoiceTable list={[...data.invoices].sort((a, b) => b.id - a.id)} person={person} paidOf={paidOf} statusOf={statusOf} waLink={waLink}
+              onPay={(inv) => setModal({ type: 'payment', inv })} onDoc={(inv) => setDoc({ type: 'invoice', inv })} empty="No invoices yet." />
+          </>
+        ) : tab === 'payments' ? (
+          <>
+            <h2>Payments &amp; Receipts</h2>
+            {data.payments.length === 0 ? <p>No payments recorded yet.</p> : (
+              <table className="table"><thead><tr><th>Receipt</th><th>Name</th><th>Amount</th><th>Date</th><th></th></tr></thead>
+                <tbody>{[...data.payments].sort((a, b) => b.id - a.id).map((p) => {
+                  const inv = data.invoices.find((i) => i.id === p.invoiceId) || {};
+                  return (<tr key={p.id}><td>{p.receipt}</td><td>{person(inv.personId).name}<div style={{ color: '#64748b', fontSize: 13 }}>{inv.title}</div></td>
+                    <td>{inr(p.amount)}</td><td>{fmtDate(p.date)}</td>
+                    <td><button className="btn small ghost" onClick={() => setDoc({ type: 'receipt', pay: p, inv })}>View Receipt</button></td></tr>);
+                })}</tbody></table>
+            )}
+          </>
+        ) : (
+          <Settings data={data} setData={setData} />
+        )}
+      </main>
+
+      <footer>
+        <img src="/logo.jpg" alt="WebXArtist logo" />
+        <b>WebXArtist Institute &amp; Agency</b> · {BUSINESS.address} · {BUSINESS.phone} · {BUSINESS.website}
+        <div style={{ marginTop: 6 }}>Website by WebXArtist</div>
+      </footer>
+
+      {modal && (
+        <div className="modal-bg" onClick={() => setModal(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            {modal.type === 'person' && <PersonForm kind={modal.kind} close={() => setModal(null)} save={(p) => {
+              setData((d) => ({ ...d, people: [...d.people, { ...p, id: d.counters.person }], counters: { ...d.counters, person: d.counters.person + 1 } }));
+              setModal(null);
+            }} />}
+            {modal.type === 'invoice' && <InvoiceForm data={data} presetPerson={modal.personId} close={() => setModal(null)} save={(inv, count) => {
+              setData((d) => {
+                const per = Math.round(inv.amount / count);
+                const list = [];
+                for (let i = 0; i < count; i++) {
+                  const due = new Date(inv.due + 'T00:00:00');
+                  due.setMonth(due.getMonth() + i);
+                  list.push({
+                    id: d.counters.invoice + i, personId: inv.personId,
+                    number: 'WXA-INV-' + String(d.counters.invNo + i).padStart(4, '0'),
+                    title: count > 1 ? `${inv.title} (${i + 1}/${count})` : inv.title,
+                    amount: i === count - 1 ? inv.amount - per * (count - 1) : per,
+                    issued: todayISO(), due: due.toISOString().slice(0, 10),
+                  });
+                }
+                return { ...d, invoices: [...d.invoices, ...list], counters: { ...d.counters, invoice: d.counters.invoice + count, invNo: d.counters.invNo + count } };
+              });
+              setModal(null); setTab('invoices');
+            }} />}
+            {modal.type === 'payment' && <PaymentForm inv={modal.inv} person={person(modal.inv.personId)} balance={modal.inv.amount - paidOf(modal.inv.id)} close={() => setModal(null)} save={(amt, method) => {
+              setData((d) => ({
+                ...d,
+                payments: [...d.payments, { id: d.counters.payment, invoiceId: modal.inv.id, receipt: 'WXA-RCT-' + String(d.counters.rctNo).padStart(4, '0'), amount: amt, date: todayISO(), method }],
+                counters: { ...d.counters, payment: d.counters.payment + 1, rctNo: d.counters.rctNo + 1 },
+              }));
+              setModal(null); setTab('payments');
+            }} />}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function InvoiceTable({ list, person, paidOf, statusOf, waLink, onPay, onDoc, empty }) {
+  if (!list.length) return <p style={{ color: '#64748b' }}>{empty}</p>;
+  return (
+    <table className="table">
+      <thead><tr><th>Invoice</th><th>Name</th><th>Due Date</th><th>Balance</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>
+        {list.map((inv) => {
+          const p = person(inv.personId);
+          const bal = inv.amount - paidOf(inv.id);
+          const st = statusOf(inv);
+          return (
+            <tr key={inv.id}>
+              <td><b>{inv.number}</b><div style={{ color: '#64748b', fontSize: 13 }}>{inv.title}</div></td>
+              <td>{p.name}<div style={{ color: '#64748b', fontSize: 13 }}>{p.kind === 'client' ? 'Agency Client' : 'Institute Student'}</div></td>
+              <td>{fmtDate(inv.due)}</td>
+              <td><b>{inr(bal)}</b><div style={{ color: '#64748b', fontSize: 13 }}>of {inr(inv.amount)}</div></td>
+              <td><span className={'pill ' + st}>{st}</span></td>
+              <td><div className="row">
+                <button className="btn small ghost" onClick={() => onDoc(inv)}>Invoice</button>
+                {bal > 0 && <button className="btn small" onClick={() => onPay(inv)}>Collect</button>}
+                {bal > 0 && <a className="btn small navy" href={waLink(inv)} target="_blank" rel="noreferrer">WhatsApp Reminder</a>}
+              </div></td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+function PeopleList({ kind, data, paidOf, onAdd, onInvoice }) {
+  const list = data.people.filter((p) => p.kind === kind);
+  return (
+    <>
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <h2 style={{ margin: 0 }}>{kind === 'student' ? 'Students' : 'Agency Clients'}</h2>
+        <button className="btn" onClick={onAdd}>+ Add {kind === 'student' ? 'Student' : 'Client'}</button>
+      </div>
+      <div style={{ height: 14 }} />
+      {list.length === 0 ? <p style={{ color: '#64748b' }}>No records yet.</p> : (
+        <div className="cards grid gap-4">
+          {list.map((p) => {
+            const invs = data.invoices.filter((i) => i.personId === p.id);
+            const billed = invs.reduce((s, i) => s + i.amount, 0);
+            const paid = invs.reduce((s, i) => s + paidOf(i.id), 0);
+            return (
+              <div className="card" key={p.id}>
+                <div className="k">{p.course || (kind === 'student' ? 'Student' : 'Client')}{p.batch ? ' · ' + p.batch + ' batch' : ''}</div>
+                <div className="v" style={{ fontSize: 22 }}>{p.name}</div>
+                <div className="s">{p.address || ''}{p.phone ? ' · ' + p.phone : ''}</div>
+                <div className="s">Billed {inr(billed)} · Paid {inr(paid)} · <b>Balance {inr(billed - paid)}</b></div>
+                <div style={{ height: 12 }} />
+                <button className="btn small navy" onClick={() => onInvoice(p)}>+ New Invoice</button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}
+
+function PersonForm({ kind, save, close }) {
+  const [f, setF] = useState({ kind, name: '', phone: '', course: '', batch: '', address: '', startDate: todayISO() });
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); if (f.name.trim()) save(f); }}>
+      <h3>Add {kind === 'student' ? 'Student' : 'Client'}</h3>
+      <label>Full Name *</label><input required value={f.name} onChange={set('name')} placeholder="e.g. Ameen Khan" />
+      <label>WhatsApp Number</label><input value={f.phone} onChange={set('phone')} placeholder="10-digit mobile number" />
+      <label>{kind === 'student' ? 'Course' : 'Service'}</label><input value={f.course} onChange={set('course')} placeholder={kind === 'student' ? 'e.g. Web Development' : 'e.g. Website Design'} />
+      {kind === 'student' && <><label>Batch</label><input value={f.batch} onChange={set('batch')} placeholder="Morning / Evening" /></>}
+      <label>Address</label><input value={f.address} onChange={set('address')} placeholder="Area, Mumbra" />
+      <div className="row" style={{ marginTop: 20 }}>
+        <button className="btn" type="submit">Save</button>
+        <button className="btn ghost" type="button" onClick={close}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function InvoiceForm({ data, presetPerson, save, close }) {
+  const [f, setF] = useState({ personId: presetPerson || (data.people[0] && data.people[0].id) || '', title: '', amount: '', due: todayISO(), count: 1 });
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); save({ personId: Number(f.personId), title: f.title, amount: Number(f.amount), due: f.due }, Math.max(1, Number(f.count) || 1)); }}>
+      <h3>New Invoice / Fee Bill</h3>
+      <label>Student / Client</label>
+      <select value={f.personId} onChange={set('personId')} required>
+        {data.people.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.kind === 'client' ? 'Client' : 'Student'})</option>)}
+      </select>
+      <label>Title *</label><input required value={f.title} onChange={set('title')} placeholder="e.g. Web Development Course Fees" />
+      <div className="grid2">
+        <div><label>Total Amount (Rs.) *</label><input required type="number" min="1" value={f.amount} onChange={set('amount')} /></div>
+        <div><label>Monthly Instalments</label><input type="number" min="1" max="24" value={f.count} onChange={set('count')} /></div>
+      </div>
+      <label>First Due Date</label><input type="date" value={f.due} onChange={set('due')} required />
+      <div className="row" style={{ marginTop: 20 }}>
+        <button className="btn" type="submit">Create Invoice</button>
+        <button className="btn ghost" type="button" onClick={close}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function PaymentForm({ inv, person, balance, save, close }) {
+  const [amt, setAmt] = useState(balance);
+  const [method, setMethod] = useState('Cash');
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); save(Number(amt), method); }}>
+      <h3>Collect Payment</h3>
+      <p style={{ color: '#64748b', marginTop: 6 }}>{person.name} · {inv.number} · Balance {inr(balance)}</p>
+      <label>Amount (Rs.) *</label><input required type="number" min="1" value={amt} onChange={(e) => setAmt(e.target.value)} />
+      <label>Method</label>
+      <select value={method} onChange={(e) => setMethod(e.target.value)}>
+        <option>Cash</option><option>UPI</option><option>Bank Transfer</option><option>Card</option><option>Other</option>
+      </select>
+      <div className="row" style={{ marginTop: 20 }}>
+        <button className="btn" type="submit">Record &amp; Make Receipt</button>
+        <button className="btn ghost" type="button" onClick={close}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function Settings({ data, setData }) {
+  const [upi, setUpi] = useState(data.settings.upiId || '');
+  const [terms, setTerms] = useState(data.settings.terms || '');
+  const [saved, setSaved] = useState(false);
+  return (
+    <>
+      <h2>Settings</h2>
+      <div className="card" style={{ maxWidth: 640 }}>
+        <p><b>{BUSINESS.name}</b><br />{BUSINESS.address}<br />{BUSINESS.phone} · {BUSINESS.website}</p>
+        <label>UPI ID (shown on invoices &amp; WhatsApp reminders)</label>
+        <input value={upi} onChange={(e) => setUpi(e.target.value)} placeholder="yourname@upi" />
+        <label>Payment Terms</label>
+        <textarea rows="3" value={terms} onChange={(e) => setTerms(e.target.value)} />
+        <div className="row" style={{ marginTop: 18 }}>
+          <button className="btn" onClick={() => { setData((d) => ({ ...d, settings: { upiId: upi.trim(), terms } })); setSaved(true); }}>Save Settings</button>
+          {saved && <span style={{ color: '#0a7d42', fontWeight: 700 }}>Saved ✓</span>}
+        </div>
+        <div className="note">Database: MongoDB Atlas free tier. Set MONGODB_URI in Vercel (Settings, Environment Variables) and redeploy. Until then the app runs in sample mode. Export CSV from the Dashboard regularly as backup.</div>
+      </div>
+    </>
+  );
+}
+
+function Document({ doc, data, person, paidOf, statusOf, back }) {
+  const isReceipt = doc.type === 'receipt';
+  const inv = doc.inv;
+  const p = person(inv.personId);
+  const paid = paidOf(inv.id);
+  const bal = inv.amount - paid;
+  return (
+    <>
+      <div className="row no-print" style={{ marginBottom: 16 }}>
+        <button className="btn ghost" onClick={back}>← Back</button>
+        <button className="btn navy" onClick={() => window.print()}>Print / Save PDF</button>
+      </div>
+      <div className="doc">
+        <div className="doc-head">
+          <div className="row"><img src="/logo.jpg" alt="WebXArtist logo" />
+            <div><b style={{ fontSize: 20 }}>{BUSINESS.name}</b>
+              <div style={{ fontSize: 13, opacity: .9 }}>{BUSINESS.address}<br />{BUSINESS.phone} · {BUSINESS.website}</div></div>
+          </div>
+          <div style={{ textAlign: 'right' }}>
+            <div style={{ fontSize: 24, fontWeight: 800, color: '#f5a400' }}>{isReceipt ? 'RECEIPT' : 'INVOICE'}</div>
+            <div>{isReceipt ? doc.pay.receipt : inv.number}</div>
+          </div>
+        </div>
+        <div className="doc-body">
+          <table><tbody>
+            <tr><td><b>{p.kind === 'client' ? 'Client' : 'Student'}</b></td><td>{p.name}</td></tr>
+            {p.address && <tr><td><b>Address</b></td><td>{p.address}</td></tr>}
+            {p.course && <tr><td><b>{p.kind === 'client' ? 'Service' : 'Course'}</b></td><td>{p.course}{p.batch ? ' · ' + p.batch + ' batch' : ''}</td></tr>}
+            <tr><td><b>Details</b></td><td>{inv.title}</td></tr>
+            <tr><td><b>Invoice No.</b></td><td>{inv.number}</td></tr>
+            <tr><td><b>Due Date</b></td><td>{fmtDate(inv.due)}</td></tr>
+            <tr><td><b>Total Amount</b></td><td>{inr(inv.amount)}</td></tr>
+            {isReceipt && <tr><td><b>Amount Received</b></td><td><b>{inr(doc.pay.amount)}</b> on {fmtDate(doc.pay.date)} ({doc.pay.method})</td></tr>}
+            <tr><td><b>Paid So Far</b></td><td>{inr(paid)}</td></tr>
+            <tr><td><b>Balance Payable</b></td><td><b>{inr(bal)}</b></td></tr>
+            {!isReceipt && <tr><td><b>Status</b></td><td><span className={'pill ' + statusOf(inv)}>{statusOf(inv)}</span></td></tr>}
+            {data.settings.upiId && bal > 0 && <tr><td><b>Pay via UPI</b></td><td>{data.settings.upiId}</td></tr>}
+          </tbody></table>
+          <p style={{ marginTop: 18, color: '#64748b' }}>{data.settings.terms}</p>
+          <p style={{ marginTop: 26 }}><b>{BUSINESS.name}</b><br /><span style={{ color: '#64748b' }}>Website by WebXArtist</span></p>
+        </div>
+      </div>
+    </>
+  );
+}

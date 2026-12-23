@@ -13,6 +13,26 @@ const BUSINESS = {
 const inr = (n) => 'Rs. ' + Number(n || 0).toLocaleString('en-IN');
 const fmtDate = (d) => (d ? new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }) : '-');
 const todayISO = () => new Date().toISOString().slice(0, 10);
+const DEFAULT_CATEGORIES = ['Web Development', '360 Digital Marketing', 'Core Concepts of Computer', 'Graphic Designing'];
+const inferCategory = (person) => {
+  if (!person || person.kind === 'client') return '';
+  if (person.category) return person.category;
+  const course = (person.course || '').toLowerCase();
+  if (/full stack|mern|front.?end|back.?end|web development|website/.test(course)) return 'Web Development';
+  if (/digital marketing|seo|meta ads|google ads|social media/.test(course)) return '360 Digital Marketing';
+  if (/core concepts|computer fundamentals|ccc|computer basics/.test(course)) return 'Core Concepts of Computer';
+  if (/graphic|photoshop|illustrator|coreldraw|designing/.test(course)) return 'Graphic Designing';
+  return person.course || 'Web Development';
+};
+const studentStatus = (person) => (person && person.status === 'Completed' ? 'Completed' : 'Active');
+const categoriesOf = (data) => {
+  const seen = new Set(); const out = [];
+  const add = (name) => { const n = String(name || '').trim(); if (n && !seen.has(n.toLowerCase())) { seen.add(n.toLowerCase()); out.push(n); } };
+  DEFAULT_CATEGORIES.forEach(add);
+  (Array.isArray(data.categories) ? data.categories : []).forEach(add);
+  (data.people || []).filter((x) => x.kind !== 'client').forEach((x) => add(inferCategory(x)));
+  return out;
+};
 
 export default function Home() {
   const [data, setData] = useState(SEED);
@@ -21,6 +41,7 @@ export default function Home() {
   const [modal, setModal] = useState(null);
   const [doc, setDoc] = useState(null);
   const [profileId, setProfileId] = useState(null);
+  const [selectedCategory, setSelectedCategory] = useState(null);
 
   const [mode, setMode] = useState('sample');
   const loaded = useRef(false);
@@ -88,10 +109,10 @@ export default function Home() {
   }
 
   function exportCSV() {
-    const rows = [['Invoice', 'Name', 'Type', 'Title', 'Amount', 'Paid', 'Balance', 'Due Date', 'Status']];
+    const rows = [['Invoice', 'Name', 'Type', 'Category', 'Student Status', 'Title', 'Amount', 'Paid', 'Balance', 'Due Date', 'Status']];
     data.invoices.forEach((inv) => {
       const p = person(inv.personId);
-      rows.push([inv.number, p.name || '', p.kind || '', inv.title, inv.amount, paidOf(inv.id), inv.amount - paidOf(inv.id), inv.due, statusOf(inv)]);
+      rows.push([inv.number, p.name || '', p.kind || '', inferCategory(p), p.kind === 'client' ? '' : studentStatus(p), inv.title, inv.amount, paidOf(inv.id), inv.amount - paidOf(inv.id), inv.due, statusOf(inv)]);
     });
     const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
     const a = document.createElement('a');
@@ -113,7 +134,7 @@ export default function Home() {
         <button className="burger" type="button" aria-label={menuOpen ? 'Close menu' : 'Open menu'} aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? '✕' : '☰'}</button>
         <nav className={'nav' + (menuOpen ? ' open' : '')}>
           {tabs.map(([k, label]) => (
-            <button key={k} className={tab === k ? 'active' : ''} onClick={() => { setTab(k); setMenuOpen(false); setDoc(null); setProfileId(null); }}>{label}</button>
+            <button key={k} className={tab === k ? 'active' : ''} onClick={() => { setTab(k); setMenuOpen(false); setDoc(null); setProfileId(null); setSelectedCategory(null); }}>{label}</button>
           ))}
         </nav>
       </header>
@@ -127,7 +148,8 @@ export default function Home() {
             onInvoice={() => setModal({ type: 'invoice', personId: profileId })}
             onPay={(inv) => setModal({ type: 'payment', inv })}
             onDoc={(inv) => setDoc({ type: 'invoice', inv })}
-            onReceipt={(pay, inv) => setDoc({ type: 'receipt', pay, inv })} />
+            onReceipt={(pay, inv) => setDoc({ type: 'receipt', pay, inv })}
+            onToggleStatus={() => setData((d) => ({ ...d, people: d.people.map((x) => x.id === profileId ? { ...x, category: inferCategory(x), status: studentStatus(x) === 'Completed' ? 'Active' : 'Completed' } : x) }))} />
         ) : tab === 'dashboard' ? (
           <>
             <section className="hero rounded-3xl shadow-xl">
@@ -153,7 +175,9 @@ export default function Home() {
           </>
         ) : tab === 'students' || tab === 'clients' ? (
           <PeopleList kind={tab === 'students' ? 'student' : 'client'} data={data} personStats={personStats} onProfile={openProfile}
-            onAdd={() => setModal({ type: 'person', kind: tab === 'students' ? 'student' : 'client' })}
+            selectedCategory={selectedCategory} setSelectedCategory={setSelectedCategory}
+            onAddCategory={() => setModal({ type: 'category' })}
+            onAdd={(category) => setModal({ type: 'person', kind: tab === 'students' ? 'student' : 'client', category })}
             onInvoice={(p) => setModal({ type: 'invoice', personId: p.id })} />
         ) : tab === 'invoices' ? (
           <>
@@ -192,7 +216,11 @@ export default function Home() {
       {modal && (
         <div className="modal-bg" onClick={() => setModal(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            {modal.type === 'person' && <PersonForm kind={modal.kind} close={() => setModal(null)} save={(p) => {
+            {modal.type === 'category' && <CategoryForm close={() => setModal(null)} save={(name) => {
+              setData((d) => ({ ...d, categories: categoriesOf(d).some((c) => c.toLowerCase() === name.toLowerCase()) ? (Array.isArray(d.categories) ? d.categories : []) : [...(Array.isArray(d.categories) ? d.categories : []), name] }));
+              setSelectedCategory(name); setModal(null);
+            }} />}
+            {modal.type === 'person' && <PersonForm kind={modal.kind} categories={categoriesOf(data)} presetCategory={modal.category || selectedCategory} close={() => setModal(null)} save={(p) => {
               setData((d) => ({ ...d, people: [...d.people, { ...p, id: d.counters.person }], counters: { ...d.counters, person: d.counters.person + 1 } }));
               setModal(null);
             }} />}
@@ -262,17 +290,80 @@ function InvoiceTable({ list, person, paidOf, statusOf, waLink, onPay, onDoc, em
 
 const initials = (name) => (name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
 
-function PeopleList({ kind, data, personStats, onAdd, onInvoice, onProfile }) {
-  const list = data.people.filter((p) => p.kind === kind);
+function PeopleList({ kind, data, personStats, onAdd, onInvoice, onProfile, selectedCategory, setSelectedCategory, onAddCategory }) {
+  const [filter, setFilter] = useState('All');
+  const isStudent = kind === 'student';
+  const all = data.people.filter((p) => p.kind === kind);
+
+  if (isStudent && !selectedCategory) {
+    const cats = categoriesOf(data);
+    const totalActive = all.filter((p) => studentStatus(p) === 'Active').length;
+    const totalCompleted = all.length - totalActive;
+    return (
+      <>
+        <div className="row between">
+          <h2 style={{ margin: 0 }}>Students by Category</h2>
+          <div className="actions">
+            <button className="btn ghost" onClick={onAddCategory}>+ Add Category</button>
+            <button className="btn" onClick={() => onAdd()}>+ Add Student</button>
+          </div>
+        </div>
+        <p className="sub" style={{ marginTop: 8 }}>{all.length} student(s) · {totalActive} active · {totalCompleted} completed. Tap a category to see only its students.</p>
+        <div style={{ height: 14 }} />
+        <div className="category-grid">
+          {cats.map((cat) => {
+            const list = all.filter((p) => inferCategory(p).toLowerCase() === cat.toLowerCase());
+            const active = list.filter((p) => studentStatus(p) === 'Active').length;
+            const completed = list.length - active;
+            const outstanding = list.reduce((sum, p) => sum + Math.max(0, personStats(p.id).remaining), 0);
+            return (
+              <article className="category-card" key={cat} onClick={() => { setSelectedCategory(cat); setFilter('All'); }} role="button" tabIndex={0}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedCategory(cat); setFilter('All'); } }}
+                aria-label={`Open ${cat} students`}>
+                <div className="profile-head">
+                  <div className="avatar" aria-hidden="true">{initials(cat)}</div>
+                  <div className="profile-title"><h3>{cat}</h3><div className="sub">{list.length} student(s)</div></div>
+                  <span className="chev" aria-hidden="true">›</span>
+                </div>
+                <div className="money-row">
+                  <div><span>Students</span><b>{list.length}</b></div>
+                  <div><span>Active</span><b className="green">{active}</b></div>
+                  <div><span>Completed</span><b>{completed}</b></div>
+                </div>
+                <div className="row between"><span className="sub">Total outstanding</span><b className={outstanding > 0 ? 'red' : 'green'}>{inr(outstanding)}</b></div>
+              </article>
+            );
+          })}
+        </div>
+      </>
+    );
+  }
+
+  const inCategory = isStudent ? all.filter((p) => inferCategory(p).toLowerCase() === selectedCategory.toLowerCase()) : all;
+  const list = isStudent && filter !== 'All' ? inCategory.filter((p) => studentStatus(p) === filter) : inCategory;
+  const counts = { All: inCategory.length, Active: inCategory.filter((p) => studentStatus(p) === 'Active').length, Completed: inCategory.filter((p) => studentStatus(p) === 'Completed').length };
   return (
     <>
+      {isStudent && (
+        <div className="row between" style={{ marginBottom: 14 }}>
+          <button className="btn ghost" onClick={() => setSelectedCategory(null)}>← Back to Categories</button>
+          <button className="btn ghost" onClick={onAddCategory}>+ Add Category</button>
+        </div>
+      )}
       <div className="row between">
-        <h2 style={{ margin: 0 }}>{kind === 'student' ? 'Students' : 'Agency Clients'}</h2>
-        <button className="btn" onClick={onAdd}>+ Add {kind === 'student' ? 'Student' : 'Client'}</button>
+        <h2 style={{ margin: 0 }}>{isStudent ? selectedCategory : 'Agency Clients'}</h2>
+        <button className="btn" onClick={() => onAdd(isStudent ? selectedCategory : undefined)}>+ Add {isStudent ? 'Student' : 'Client'}</button>
       </div>
-      <p className="sub" style={{ marginTop: 8 }}>Tap any profile to see only that {kind === 'student' ? "student's" : "client's"} fees, instalments and payments.</p>
+      <p className="sub" style={{ marginTop: 8 }}>{isStudent ? `${counts.All} student(s) in this category · ${counts.Active} active · ${counts.Completed} completed. ` : ''}Tap any profile to see only that {isStudent ? "student's" : "client's"} fees, instalments and payments.</p>
+      {isStudent && (
+        <div className="filter-row" role="group" aria-label="Filter students by status">
+          {['All', 'Active', 'Completed'].map((f) => (
+            <button key={f} type="button" className={'filter-btn' + (filter === f ? ' active' : '')} onClick={() => setFilter(f)}>{f} ({counts[f]})</button>
+          ))}
+        </div>
+      )}
       <div style={{ height: 14 }} />
-      {list.length === 0 ? <p style={{ color: '#64748b' }}>No records yet.</p> : (
+      {list.length === 0 ? <p style={{ color: '#64748b' }}>{isStudent ? `No ${filter === 'All' ? '' : filter.toLowerCase() + ' '}students in ${selectedCategory} yet.` : 'No records yet.'}</p> : (
         <div className="profile-grid">
           {list.map((p) => {
             const st = personStats(p.id);
@@ -284,11 +375,12 @@ function PeopleList({ kind, data, personStats, onAdd, onInvoice, onProfile }) {
                   <div className="avatar" aria-hidden="true">{initials(p.name)}</div>
                   <div className="profile-title">
                     <h3>{p.name}</h3>
-                    <div className="sub">{p.course || (kind === 'student' ? 'Student' : 'Client')}{p.batch ? ' · ' + p.batch + ' batch' : ''}</div>
+                    <div className="sub">{p.course || (isStudent ? 'Student' : 'Client')}{p.batch ? ' · ' + p.batch + ' batch' : ''}</div>
                     {(p.address || p.phone) && <div className="sub">{p.address || ''}{p.phone ? ' · ' + p.phone : ''}</div>}
                   </div>
                   <span className="chev" aria-hidden="true">›</span>
                 </div>
+                {isStudent && <div className="tag-row"><span className="tag">{inferCategory(p)}</span><span className={'pill ' + (studentStatus(p) === 'Completed' ? 'completed' : 'active-status')}>{studentStatus(p)}</span></div>}
                 <div className="money-row">
                   <div><span>Total</span><b>{inr(st.total)}</b></div>
                   <div><span>Paid</span><b className="green">{inr(st.paid)}</b></div>
@@ -308,13 +400,16 @@ function PeopleList({ kind, data, personStats, onAdd, onInvoice, onProfile }) {
   );
 }
 
-function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay, onDoc, onReceipt }) {
+function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay, onDoc, onReceipt, onToggleStatus }) {
   const isStudent = p.kind !== 'client';
   return (
     <>
       <div className="row between no-print">
         <button className="btn ghost" onClick={back}>← Back to {isStudent ? 'Students' : 'Clients'}</button>
-        <button className="btn" onClick={onInvoice}>+ New Invoice</button>
+        <div className="actions">
+          {isStudent && <button className="btn ghost" onClick={onToggleStatus}>{studentStatus(p) === 'Completed' ? 'Mark Active Again' : 'Mark Completed'}</button>}
+          <button className="btn" onClick={onInvoice}>+ New Invoice</button>
+        </div>
       </div>
       <section className="profile-hero">
         <div className="avatar big" aria-hidden="true">{initials(p.name)}</div>
@@ -323,6 +418,7 @@ function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay
           <h1>{p.name}</h1>
           <p>{p.course || (isStudent ? 'Student' : 'Client')}{p.batch ? ' · ' + p.batch + ' batch' : ''}</p>
           <p className="hero-sub">{[p.address, p.phone, p.startDate ? 'Started ' + fmtDate(p.startDate) : ''].filter(Boolean).join(' · ')}</p>
+          {isStudent && <div className="tag-row hero-tags"><span className="tag light">{inferCategory(p)}</span><span className={'pill ' + (studentStatus(p) === 'Completed' ? 'completed' : 'active-status')}>{studentStatus(p)}</span></div>}
         </div>
       </section>
       <div className="cards">
@@ -382,15 +478,32 @@ function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay
   );
 }
 
-function PersonForm({ kind, save, close }) {
-  const [f, setF] = useState({ kind, name: '', phone: '', course: '', batch: '', address: '', startDate: todayISO() });
+function CategoryForm({ save, close }) {
+  const [name, setName] = useState('');
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) save(name.trim()); }}>
+      <h3>Add New Category</h3>
+      <p className="sub" style={{ marginTop: 6 }}>The new category will appear on the Students page. You can then add students into it.</p>
+      <label>Category Name *</label><input required autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Video Editing" />
+      <div className="form-actions">
+        <button className="btn" type="submit">Add Category</button>
+        <button className="btn ghost" type="button" onClick={close}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function PersonForm({ kind, save, close, categories = DEFAULT_CATEGORIES, presetCategory }) {
+  const [f, setF] = useState({ kind, name: '', phone: '', course: '', batch: '', address: '', startDate: todayISO(), category: presetCategory || categories[0] || 'Web Development', status: 'Active' });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (f.name.trim()) save(f); }}>
       <h3>Add {kind === 'student' ? 'Student' : 'Client'}</h3>
       <label>Full Name *</label><input required value={f.name} onChange={set('name')} placeholder="e.g. Ameen Khan" />
       <label>WhatsApp Number</label><input type="tel" inputMode="tel" autoComplete="tel" value={f.phone} onChange={set('phone')} placeholder="10-digit mobile number" />
-      <label>{kind === 'student' ? 'Course' : 'Service'}</label><input value={f.course} onChange={set('course')} placeholder={kind === 'student' ? 'e.g. Web Development' : 'e.g. Website Design'} />
+      {kind === 'student' && <><label>Category *</label><select value={f.category} onChange={set('category')} required>{categories.map((c) => <option key={c} value={c}>{c}</option>)}</select></>}
+      <label>{kind === 'student' ? 'Course Name' : 'Service'}</label><input value={f.course} onChange={set('course')} placeholder={kind === 'student' ? 'e.g. Full Stack (MERN Stack)' : 'e.g. Website Design'} />
+      {kind === 'student' && <><label>Status</label><select value={f.status} onChange={set('status')}><option>Active</option><option>Completed</option></select></>}
       {kind === 'student' && <><label>Batch</label><input value={f.batch} onChange={set('batch')} placeholder="Morning / Evening" /></>}
       <label>Address</label><input value={f.address} onChange={set('address')} placeholder="Area, Mumbra" />
       <div className="form-actions">
@@ -496,6 +609,7 @@ function Document({ doc, data, person, paidOf, statusOf, back }) {
             <tr><td><b>{p.kind === 'client' ? 'Client' : 'Student'}</b></td><td>{p.name}</td></tr>
             {p.address && <tr><td><b>Address</b></td><td>{p.address}</td></tr>}
             {p.course && <tr><td><b>{p.kind === 'client' ? 'Service' : 'Course'}</b></td><td>{p.course}{p.batch ? ' · ' + p.batch + ' batch' : ''}</td></tr>}
+            {p.kind !== 'client' && <tr><td><b>Category / Status</b></td><td>{inferCategory(p)} · {studentStatus(p)}</td></tr>}
             <tr><td><b>Details</b></td><td>{inv.title}</td></tr>
             <tr><td><b>Invoice No.</b></td><td>{inv.number}</td></tr>
             <tr><td><b>Due Date</b></td><td>{fmtDate(inv.due)}</td></tr>

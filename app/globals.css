@@ -283,3 +283,18 @@ footer img{width:44px;height:44px;border-radius:50%;object-fit:cover;margin:0 au
   .profile-hero{flex-direction:column;align-items:flex-start}
   .profile-foot .btn{flex:1 1 100%}
 }
+
+/* ---------- Course categories ---------- */
+.category-grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr))}
+.category-card{background:#fff;border:1px solid var(--line);border-radius:20px;padding:20px;box-shadow:0 8px 24px rgba(6,24,58,.06);cursor:pointer;min-width:0;transition:transform .15s ease,box-shadow .15s ease,border-color .15s ease}
+.category-card:hover,.category-card:focus-visible{border-color:#c9d9f6;box-shadow:0 14px 34px rgba(6,24,58,.12);transform:translateY(-2px)}
+.filter-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+.filter-btn{min-height:44px;padding:9px 16px;border-radius:999px;border:1px solid var(--line);background:#fff;color:var(--ink);font-weight:700;font-size:14px}
+.filter-btn.active{background:var(--navy);color:#fff;border-color:var(--navy)}
+.tag-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:14px}
+.tag{display:inline-block;padding:4px 12px;border-radius:999px;background:#eef4ff;color:var(--blue);font-size:12px;font-weight:700;overflow-wrap:anywhere}
+.tag.light{background:rgba(255,255,255,.18);color:#fff}
+.hero-tags{margin-top:12px}
+.pill.active-status{background:#e3f6ec;color:var(--green)}
+.pill.completed{background:#e8effa;color:var(--navy)}
+@media(max-width:520px){.category-card{padding:16px}.filter-btn{flex:1 1 auto}}

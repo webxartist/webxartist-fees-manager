@@ -1,0 +1,38 @@
+name: Unpack fees system
+on:
+  push:
+    paths:
+      - 'webxartist-fees-manager.zip'
+      - '.github/workflows/unpack.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack zip into root and push
+        run: |
+          set -e
+          unzip -l webxartist-fees-manager.zip
+          rm -rf /tmp/unpack && mkdir -p /tmp/unpack
+          unzip -o webxartist-fees-manager.zip -d /tmp/unpack
+          SRC=/tmp/unpack
+          COUNT=$(find /tmp/unpack -mindepth 1 -maxdepth 1 | wc -l)
+          if [ "$COUNT" = "1" ]; then
+            ONLY=$(find /tmp/unpack -mindepth 1 -maxdepth 1)
+            if [ -d "$ONLY" ] && { [ -f "$ONLY/package.json" ] || [ -d "$ONLY/app" ] || [ -d "$ONLY/src" ]; }; then SRC="$ONLY"; fi
+          fi
+          echo "Source: $SRC"
+          ls -la "$SRC"
+          cp -a "$SRC"/. .
+          rm -f webxartist-fees-manager.zip .github/workflows/unpack.yml
+          rmdir .github/workflows .github 2>/dev/null || true
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git status --short
+          if git diff --cached --quiet; then echo 'No changes'; exit 0; fi
+          git commit -m 'Update complete fees system'
+          git push origin HEAD:main

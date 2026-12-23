@@ -4,7 +4,7 @@ import { SEED } from '../lib/seed';
 
 const BUSINESS = {
   name: 'WebXArtist Institute & Agency',
-  address: 'Shop No. 1, Baugh-e-Meher, A Wing, Shibli Nagar, Kalsekar, Mumbra 400612',
+  address: 'Shop No. 1, Uzair Heights, B Wing, Shibli Nagar, Shil Road, Mumbra - 400612',
   phone: '+91 81694 13149',
   website: 'www.webxartist.com',
 };
@@ -311,6 +311,7 @@ export default function Home() {
           <img src="/logo.jpg" alt="WebXArtist logo" style={{ width: 72, height: 72, borderRadius: '50%', objectFit: 'cover' }} />
           <h1 style={{ marginTop: 12 }}>WebXArtist</h1>
           <p>Fees &amp; Invoice Manager</p>
+          <p style={{ color: '#64748b', fontSize: 14 }}>{BUSINESS.address}</p>
         </div>
         <form onSubmit={doLogin} className="card" style={{ display: 'grid', gap: 14 }}>
           <label>Username

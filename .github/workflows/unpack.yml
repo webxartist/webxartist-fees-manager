@@ -38,7 +38,6 @@ jobs:
             rm -rf webxartist-fees-manager
           fi
           rm -rf __MACOSX
-          find . -path ./.git -prune -o -name .DS_Store -type f -delete
           rm -f "$ZIP" .github/workflows/unpack.yml
           rmdir .github/workflows .github 2>/dev/null || true
           test -f package.json

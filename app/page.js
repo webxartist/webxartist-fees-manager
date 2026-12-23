@@ -127,21 +127,34 @@ export default function Home() {
     const unpaid = st.invs.filter((i) => i.amount - paidOf(i.id) > 0);
     const isClient = p.kind === 'client';
     const monthlyBilling = !isClient || billingType(p) === 'Monthly';
+    const now = new Date();
+    const today = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+    const overdue = unpaid.filter((i) => i.due && i.due <= today);
+    const overdueAmount = overdue.reduce((sum, i) => sum + (i.amount - paidOf(i.id)), 0);
+    const next = unpaid[0] || inv;
 
     // Remaining months: number of unpaid instalments if the fees were split
     // into instalments, otherwise estimate from the admission/start date
-    // assuming a 6-month course, counted from this due date to course end.
+    // assuming a 6-month course, counted from the next due date to course end.
     let months = 1;
     if (unpaid.length > 1) {
       months = unpaid.length;
-    } else if (p.startDate && inv.due) {
+    } else if (p.startDate && next.due) {
       const start = new Date(p.startDate + 'T00:00:00');
       const end = new Date(start);
       end.setMonth(end.getMonth() + 6);
-      const due = new Date(inv.due + 'T00:00:00');
+      const due = new Date(next.due + 'T00:00:00');
       months = Math.max(1, Math.round((end - due) / (30.44 * 24 * 60 * 60 * 1000)));
     }
-    const monthlyAmount = Math.round(totalRemaining / months);
+    // Monthly amount: the usual instalment amount when fees are split into
+    // instalments (so a part-paid instalment does not skew it), otherwise
+    // the remaining total divided by the remaining months.
+    let monthlyAmount = Math.round(totalRemaining / months);
+    if (st.invs.length > 1) {
+      const counts = {};
+      st.invs.forEach((i) => { counts[i.amount] = (counts[i.amount] || 0) + 1; });
+      monthlyAmount = Number(Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0]);
+    }
 
     const lines = [
       `Hello ${p.name},`,
@@ -151,14 +164,26 @@ export default function Home() {
     lines.push(`${isClient ? 'Service' : 'Course'}: ${p.course || inv.title}`);
     if (isClient) lines.push(`Billing: ${billingType(p)}`);
     if (monthlyBilling) {
+      if (overdue.length > 0) {
+        lines.push(`Payment Pending: ${overdue.length} ${overdue.length === 1 ? 'month' : 'months'} (${inr(overdueAmount)})`);
+      } else {
+        lines.push(`Due Amount: ${inr(next.amount - paidOf(next.id))}`);
+      }
+      lines.push(`Total Outstanding: ${inr(totalRemaining)}`);
       lines.push(`Monthly Amount: ${inr(monthlyAmount)}`);
-      lines.push(`Remaining: ${months} ${months === 1 ? 'month' : 'months'} (${inr(totalRemaining)})`);
+      lines.push(`Remaining: ${months} ${months === 1 ? 'month' : 'months'}`);
+      lines.push(`Due Date: ${fmtDate(overdue.length > 0 ? overdue[0].due : next.due)}`);
     } else {
-      lines.push(`Amount Due: ${inr(totalRemaining)}`);
+      if (overdue.length > 0) {
+        lines.push(`Payment Pending: ${overdue.length} ${overdue.length === 1 ? 'invoice' : 'invoices'} (${inr(overdueAmount)})`);
+        lines.push(`Total Outstanding: ${inr(totalRemaining)}`);
+      } else {
+        lines.push(`Amount Due: ${inr(totalRemaining)}`);
+      }
+      lines.push(`Due Date: ${fmtDate(overdue.length > 0 ? overdue[0].due : next.due)}`);
     }
-    lines.push(`Due Date: ${fmtDate(inv.due)}`);
     if (data.settings.upiId) lines.push(`Pay via UPI: ${data.settings.upiId}`);
-    lines.push('Please pay by the due date. Thank you!');
+    lines.push(overdue.length > 0 ? 'Please clear the pending payment at the earliest. Thank you!' : 'Please pay by the due date. Thank you!');
     const msg = lines.join('\n');
     const num = (p.phone || '').replace(/\D/g, '');
     return `https://wa.me/${num ? (num.length === 10 ? '91' + num : num) : ''}?text=${encodeURIComponent(msg)}`;

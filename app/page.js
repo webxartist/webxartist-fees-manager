@@ -110,23 +110,50 @@ export default function Home() {
   const openProfile = (pid) => { setProfileId(pid); setDoc(null); setMenuOpen(false); if (typeof window !== 'undefined') window.scrollTo({ top: 0 }); };
 
   const stats = useMemo(() => {
-    let instDue = 0, agencyDue = 0, collected = 0, overdue = 0;
+    let instDue = 0, agencyDue = 0, collected = 0;
+    const overduePeople = new Set();
     const month = todayISO().slice(0, 7);
     data.invoices.forEach((inv) => {
       const bal = inv.amount - paidOf(inv.id);
       if (bal > 0) {
         if (person(inv.personId).kind === 'client') agencyDue += bal; else instDue += bal;
-        if (inv.due < todayISO()) overdue += 1;
+        if (inv.due < todayISO()) overduePeople.add(inv.personId);
       }
     });
     data.payments.forEach((p) => { if (p.date && p.date.slice(0, 7) === month) collected += p.amount; });
-    return { instDue, agencyDue, total: instDue + agencyDue, collected, overdue };
+    return { instDue, agencyDue, total: instDue + agencyDue, collected, overdue: overduePeople.size };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data]);
 
-  const collectNow = data.invoices
-    .filter((inv) => statusOf(inv) !== 'paid')
-    .sort((a, b) => a.due.localeCompare(b.due));
+  // Collect Now: ONE row per person. Old unpaid months never get their own
+  // row/reminder — they merge into that person's single current row, which
+  // shows how many months are pending, the pending amount and the total
+  // outstanding. Sorted by each person's oldest unpaid due date.
+  const collectNow = (() => {
+    const now = new Date();
+    const today = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+    const byPerson = new Map();
+    data.invoices
+      .filter((inv) => inv.amount - paidOf(inv.id) > 0)
+      .sort((a, b) => (a.due || '').localeCompare(b.due || '') || a.id - b.id)
+      .forEach((inv) => {
+        if (!byPerson.has(inv.personId)) byPerson.set(inv.personId, []);
+        byPerson.get(inv.personId).push(inv);
+      });
+    return [...byPerson.entries()].map(([personId, unpaid]) => {
+      const pending = unpaid.filter((inv) => inv.due && inv.due <= today);
+      const balanceOf = (inv) => inv.amount - paidOf(inv.id);
+      return {
+        personId,
+        oldest: unpaid[0],
+        pendingMonths: pending.length,
+        pendingAmount: pending.reduce((s, inv) => s + balanceOf(inv), 0),
+        nextAmount: balanceOf(unpaid[0]),
+        totalOutstanding: unpaid.reduce((s, inv) => s + balanceOf(inv), 0),
+        remainingMonths: unpaid.length,
+      };
+    }).sort((a, b) => (a.oldest.due || '').localeCompare(b.oldest.due || ''));
+  })();
 
   function waLink(inv) {
     const p = person(inv.personId);
@@ -251,7 +278,7 @@ export default function Home() {
               <div className="card"><div className="k">Total Outstanding</div><div className="v">{inr(stats.total)}</div><div className="s">Institute + Agency</div></div>
               <div className="card"><div className="k">Institute Dues</div><div className="v">{inr(stats.instDue)}</div><div className="s">Student fees balance</div></div>
               <div className="card"><div className="k">Agency Dues</div><div className="v">{inr(stats.agencyDue)}</div><div className="s">Client invoice balance</div></div>
-              <div className="card"><div className="k">Collected This Month</div><div className="v">{inr(stats.collected)}</div><div className="s">{stats.overdue} overdue bill(s)</div></div>
+              <div className="card"><div className="k">Collected This Month</div><div className="v">{inr(stats.collected)}</div><div className="s">{stats.overdue} person(s) with pending payment</div></div>
             </div>
             <div className="row no-print">
               <button className="btn" onClick={() => setModal({ type: 'person', kind: 'student' })}>+ Add Student</button>
@@ -260,8 +287,8 @@ export default function Home() {
               <button className="btn ghost" onClick={exportCSV}>Export CSV (Excel)</button>
             </div>
             <h2>Collect Now</h2>
-            <InvoiceTable list={collectNow} person={person} paidOf={paidOf} statusOf={statusOf} waLink={waLink} onProfile={openProfile}
-              onPay={(inv) => setModal({ type: 'payment', inv })} onDoc={(inv) => setDoc({ type: 'invoice', inv })} empty="Nothing due. All payments are clear." />
+            <CollectNowTable list={collectNow} person={person} waLink={waLink} onProfile={openProfile}
+              onPay={(inv) => setModal({ type: 'payment', inv })} empty="Nothing due. All payments are clear." />
             <div className="note"><b>Database:</b> {mode === 'mongodb' ? 'Connected to MongoDB Atlas (free tier) — data is saved in the cloud.' : 'Sample mode — connect free MongoDB Atlas (set MONGODB_URI) to save data in the cloud on every device.'} Use Export CSV regularly as backup.</div>
           </>
         ) : tab === 'students' || tab === 'clients' ? (
@@ -352,6 +379,44 @@ export default function Home() {
         </div>
       )}
     </div>
+  );
+}
+
+// Dashboard Collect Now: exactly one row per person. Previous unpaid months
+// are merged into this single row (pending months + pending amount + total
+// outstanding) instead of appearing as separate monthly reminders. The
+// WhatsApp reminder already carries the same merged pending-months format,
+// and Collect applies to the oldest unpaid instalment first.
+function CollectNowTable({ list, person, waLink, onPay, empty, onProfile }) {
+  if (!list.length) return <p style={{ color: '#64748b' }}>{empty}</p>;
+  return (
+    <div className="table-wrap"><table className="table">
+      <thead><tr><th>Name</th><th>Payment Pending</th><th>Total Outstanding</th><th>Due Date</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>
+        {list.map((row) => {
+          const p = person(row.personId);
+          const isPending = row.pendingMonths > 0;
+          const isClient = p.kind === 'client';
+          const unit = isClient && billingType(p) !== 'Monthly' ? 'invoice' : 'month';
+          return (
+            <tr key={row.personId}>
+              <td data-label="Name"><span>{onProfile ? <button type="button" className="name-link" onClick={() => onProfile(p.id)}>{p.name}</button> : p.name}<span className="sub" style={{ display: 'block' }}>{isClient ? 'Agency Client' : 'Institute Student'}{p.course ? ' · ' + p.course : ''}</span></span></td>
+              <td data-label="Payment Pending">{isPending
+                ? <span><b>{row.pendingMonths} {unit}{row.pendingMonths === 1 ? '' : 's'} pending</b><span className="sub" style={{ display: 'block' }}>{inr(row.pendingAmount)} not paid yet</span></span>
+                : <span><b>{inr(row.nextAmount)}</b><span className="sub" style={{ display: 'block' }}>next {unit} due</span></span>}</td>
+              <td data-label="Total Outstanding"><span><b>{inr(row.totalOutstanding)}</b><span className="sub" style={{ display: 'block' }}>{row.remainingMonths} {unit}{row.remainingMonths === 1 ? '' : 's'} remaining</span></span></td>
+              <td data-label="Due Date">{fmtDate(row.oldest.due)}</td>
+              <td data-label="Status"><span className={'pill ' + (isPending ? 'overdue' : 'unpaid')}>{isPending ? 'pending' : 'upcoming'}</span></td>
+              <td data-label="Actions" className="cell-actions"><div className="actions">
+                {onProfile && <button className="btn small ghost" onClick={() => onProfile(p.id)}>Profile</button>}
+                <button className="btn small" onClick={() => onPay(row.oldest)}>Collect</button>
+                <a className="btn small navy" href={waLink(row.oldest)} target="_blank" rel="noreferrer">WhatsApp Reminder</a>
+              </div></td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table></div>
   );
 }
 

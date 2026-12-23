@@ -20,6 +20,7 @@ export default function Home() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [modal, setModal] = useState(null);
   const [doc, setDoc] = useState(null);
+  const [profileId, setProfileId] = useState(null);
 
   const [mode, setMode] = useState('sample');
   const loaded = useRef(false);
@@ -46,6 +47,17 @@ export default function Home() {
     if (inv.due < todayISO()) return 'overdue';
     return 'unpaid';
   };
+
+  const personStats = (pid) => {
+    const invs = data.invoices.filter((i) => i.personId === pid).sort((a, b) => a.due.localeCompare(b.due) || a.id - b.id);
+    const total = invs.reduce((s, i) => s + i.amount, 0);
+    const paid = invs.reduce((s, i) => s + paidOf(i.id), 0);
+    const remaining = total - paid;
+    const next = invs.find((i) => i.amount - paidOf(i.id) > 0) || null;
+    const payments = data.payments.filter((pay) => invs.some((i) => i.id === pay.invoiceId)).sort((a, b) => b.id - a.id);
+    return { invs, total, paid, remaining, next, payments, pct: total > 0 ? Math.min(100, Math.round((paid / total) * 100)) : 0 };
+  };
+  const openProfile = (pid) => { setProfileId(pid); setDoc(null); setMenuOpen(false); if (typeof window !== 'undefined') window.scrollTo({ top: 0 }); };
 
   const stats = useMemo(() => {
     let instDue = 0, agencyDue = 0, collected = 0, overdue = 0;
@@ -101,7 +113,7 @@ export default function Home() {
         <button className="burger" type="button" aria-label={menuOpen ? 'Close menu' : 'Open menu'} aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? '✕' : '☰'}</button>
         <nav className={'nav' + (menuOpen ? ' open' : '')}>
           {tabs.map(([k, label]) => (
-            <button key={k} className={tab === k ? 'active' : ''} onClick={() => { setTab(k); setMenuOpen(false); setDoc(null); }}>{label}</button>
+            <button key={k} className={tab === k ? 'active' : ''} onClick={() => { setTab(k); setMenuOpen(false); setDoc(null); setProfileId(null); }}>{label}</button>
           ))}
         </nav>
       </header>
@@ -109,6 +121,13 @@ export default function Home() {
       <main className="wrap">
         {doc ? (
           <Document doc={doc} data={data} person={person} paidOf={paidOf} statusOf={statusOf} back={() => setDoc(null)} />
+        ) : profileId && person(profileId).id ? (
+          <PersonProfile p={person(profileId)} st={personStats(profileId)} paidOf={paidOf} statusOf={statusOf} waLink={waLink}
+            back={() => setProfileId(null)}
+            onInvoice={() => setModal({ type: 'invoice', personId: profileId })}
+            onPay={(inv) => setModal({ type: 'payment', inv })}
+            onDoc={(inv) => setDoc({ type: 'invoice', inv })}
+            onReceipt={(pay, inv) => setDoc({ type: 'receipt', pay, inv })} />
         ) : tab === 'dashboard' ? (
           <>
             <section className="hero rounded-3xl shadow-xl">
@@ -128,12 +147,12 @@ export default function Home() {
               <button className="btn ghost" onClick={exportCSV}>Export CSV (Excel)</button>
             </div>
             <h2>Collect Now</h2>
-            <InvoiceTable list={collectNow} person={person} paidOf={paidOf} statusOf={statusOf} waLink={waLink}
+            <InvoiceTable list={collectNow} person={person} paidOf={paidOf} statusOf={statusOf} waLink={waLink} onProfile={openProfile}
               onPay={(inv) => setModal({ type: 'payment', inv })} onDoc={(inv) => setDoc({ type: 'invoice', inv })} empty="Nothing due. All payments are clear." />
             <div className="note"><b>Database:</b> {mode === 'mongodb' ? 'Connected to MongoDB Atlas (free tier) — data is saved in the cloud.' : 'Sample mode — connect free MongoDB Atlas (set MONGODB_URI) to save data in the cloud on every device.'} Use Export CSV regularly as backup.</div>
           </>
         ) : tab === 'students' || tab === 'clients' ? (
-          <PeopleList kind={tab === 'students' ? 'student' : 'client'} data={data} paidOf={paidOf}
+          <PeopleList kind={tab === 'students' ? 'student' : 'client'} data={data} personStats={personStats} onProfile={openProfile}
             onAdd={() => setModal({ type: 'person', kind: tab === 'students' ? 'student' : 'client' })}
             onInvoice={(p) => setModal({ type: 'invoice', personId: p.id })} />
         ) : tab === 'invoices' ? (
@@ -143,7 +162,7 @@ export default function Home() {
               <button className="btn" onClick={() => setModal({ type: 'invoice' })}>+ New Invoice</button>
             </div>
             <div style={{ height: 14 }} />
-            <InvoiceTable list={[...data.invoices].sort((a, b) => b.id - a.id)} person={person} paidOf={paidOf} statusOf={statusOf} waLink={waLink}
+            <InvoiceTable list={[...data.invoices].sort((a, b) => b.id - a.id)} person={person} paidOf={paidOf} statusOf={statusOf} waLink={waLink} onProfile={openProfile}
               onPay={(inv) => setModal({ type: 'payment', inv })} onDoc={(inv) => setDoc({ type: 'invoice', inv })} empty="No invoices yet." />
           </>
         ) : tab === 'payments' ? (
@@ -153,7 +172,7 @@ export default function Home() {
               <div className="table-wrap"><table className="table"><thead><tr><th>Receipt</th><th>Name</th><th>Amount</th><th>Date</th><th>Actions</th></tr></thead>
                 <tbody>{[...data.payments].sort((a, b) => b.id - a.id).map((p) => {
                   const inv = data.invoices.find((i) => i.id === p.invoiceId) || {};
-                  return (<tr key={p.id}><td data-label="Receipt"><b>{p.receipt}</b></td><td data-label="Name"><span>{person(inv.personId).name}<span className="sub" style={{ display: 'block' }}>{inv.title}</span></span></td>
+                  return (<tr key={p.id}><td data-label="Receipt"><b>{p.receipt}</b></td><td data-label="Name"><span><button type="button" className="name-link" onClick={() => openProfile(inv.personId)}>{person(inv.personId).name}</button><span className="sub" style={{ display: 'block' }}>{inv.title}</span></span></td>
                     <td data-label="Amount"><b>{inr(p.amount)}</b></td><td data-label="Date">{fmtDate(p.date)}</td>
                     <td data-label="Actions" className="cell-actions"><div className="actions"><button className="btn small ghost" onClick={() => setDoc({ type: 'receipt', pay: p, inv })}>View Receipt</button></div></td></tr>);
                 })}</tbody></table></div>
@@ -194,7 +213,7 @@ export default function Home() {
                 }
                 return { ...d, invoices: [...d.invoices, ...list], counters: { ...d.counters, invoice: d.counters.invoice + count, invNo: d.counters.invNo + count } };
               });
-              setModal(null); setTab('invoices');
+              setModal(null); if (!profileId) setTab('invoices');
             }} />}
             {modal.type === 'payment' && <PaymentForm inv={modal.inv} person={person(modal.inv.personId)} balance={modal.inv.amount - paidOf(modal.inv.id)} close={() => setModal(null)} save={(amt, method) => {
               setData((d) => ({
@@ -202,7 +221,7 @@ export default function Home() {
                 payments: [...d.payments, { id: d.counters.payment, invoiceId: modal.inv.id, receipt: 'WXA-RCT-' + String(d.counters.rctNo).padStart(4, '0'), amount: amt, date: todayISO(), method }],
                 counters: { ...d.counters, payment: d.counters.payment + 1, rctNo: d.counters.rctNo + 1 },
               }));
-              setModal(null); setTab('payments');
+              setModal(null); if (!profileId) setTab('payments');
             }} />}
           </div>
         </div>
@@ -211,7 +230,7 @@ export default function Home() {
   );
 }
 
-function InvoiceTable({ list, person, paidOf, statusOf, waLink, onPay, onDoc, empty }) {
+function InvoiceTable({ list, person, paidOf, statusOf, waLink, onPay, onDoc, empty, onProfile }) {
   if (!list.length) return <p style={{ color: '#64748b' }}>{empty}</p>;
   return (
     <div className="table-wrap"><table className="table">
@@ -224,7 +243,7 @@ function InvoiceTable({ list, person, paidOf, statusOf, waLink, onPay, onDoc, em
           return (
             <tr key={inv.id}>
               <td data-label="Invoice"><span><b>{inv.number}</b><span className="sub" style={{ display: 'block' }}>{inv.title}</span></span></td>
-              <td data-label="Name"><span>{p.name}<span className="sub" style={{ display: 'block' }}>{p.kind === 'client' ? 'Agency Client' : 'Institute Student'}</span></span></td>
+              <td data-label="Name"><span>{onProfile ? <button type="button" className="name-link" onClick={() => onProfile(p.id)}>{p.name}</button> : p.name}<span className="sub" style={{ display: 'block' }}>{p.kind === 'client' ? 'Agency Client' : 'Institute Student'}</span></span></td>
               <td data-label="Due Date">{fmtDate(inv.due)}</td>
               <td data-label="Balance"><span><b>{inr(bal)}</b><span className="sub" style={{ display: 'block' }}>of {inr(inv.amount)}</span></span></td>
               <td data-label="Status"><span className={'pill ' + st}>{st}</span></td>
@@ -241,7 +260,9 @@ function InvoiceTable({ list, person, paidOf, statusOf, waLink, onPay, onDoc, em
   );
 }
 
-function PeopleList({ kind, data, paidOf, onAdd, onInvoice }) {
+const initials = (name) => (name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
+
+function PeopleList({ kind, data, personStats, onAdd, onInvoice, onProfile }) {
   const list = data.people.filter((p) => p.kind === kind);
   return (
     <>
@@ -249,25 +270,113 @@ function PeopleList({ kind, data, paidOf, onAdd, onInvoice }) {
         <h2 style={{ margin: 0 }}>{kind === 'student' ? 'Students' : 'Agency Clients'}</h2>
         <button className="btn" onClick={onAdd}>+ Add {kind === 'student' ? 'Student' : 'Client'}</button>
       </div>
+      <p className="sub" style={{ marginTop: 8 }}>Tap any profile to see only that {kind === 'student' ? "student's" : "client's"} fees, instalments and payments.</p>
       <div style={{ height: 14 }} />
       {list.length === 0 ? <p style={{ color: '#64748b' }}>No records yet.</p> : (
-        <div className="cards grid gap-4">
+        <div className="profile-grid">
           {list.map((p) => {
-            const invs = data.invoices.filter((i) => i.personId === p.id);
-            const billed = invs.reduce((s, i) => s + i.amount, 0);
-            const paid = invs.reduce((s, i) => s + paidOf(i.id), 0);
+            const st = personStats(p.id);
             return (
-              <div className="card" key={p.id}>
-                <div className="k">{p.course || (kind === 'student' ? 'Student' : 'Client')}{p.batch ? ' · ' + p.batch + ' batch' : ''}</div>
-                <div className="v" style={{ fontSize: 22 }}>{p.name}</div>
-                <div className="s">{p.address || ''}{p.phone ? ' · ' + p.phone : ''}</div>
-                <div className="s">Billed {inr(billed)} · Paid {inr(paid)} · <b>Balance {inr(billed - paid)}</b></div>
-                <div style={{ height: 12 }} />
-                <button className="btn small navy" onClick={() => onInvoice(p)}>+ New Invoice</button>
-              </div>
+              <article className="profile-card" key={p.id} onClick={() => onProfile(p.id)} role="button" tabIndex={0}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onProfile(p.id); } }}
+                aria-label={`Open profile of ${p.name}`}>
+                <div className="profile-head">
+                  <div className="avatar" aria-hidden="true">{initials(p.name)}</div>
+                  <div className="profile-title">
+                    <h3>{p.name}</h3>
+                    <div className="sub">{p.course || (kind === 'student' ? 'Student' : 'Client')}{p.batch ? ' · ' + p.batch + ' batch' : ''}</div>
+                    {(p.address || p.phone) && <div className="sub">{p.address || ''}{p.phone ? ' · ' + p.phone : ''}</div>}
+                  </div>
+                  <span className="chev" aria-hidden="true">›</span>
+                </div>
+                <div className="money-row">
+                  <div><span>Total</span><b>{inr(st.total)}</b></div>
+                  <div><span>Paid</span><b className="green">{inr(st.paid)}</b></div>
+                  <div><span>Remaining</span><b className={st.remaining > 0 ? 'red' : 'green'}>{inr(st.remaining)}</b></div>
+                </div>
+                <div className="progress" aria-label={`${st.pct}% paid`}><i style={{ width: st.pct + '%' }} /></div>
+                <div className="row between profile-foot">
+                  <span className="sub">{st.pct}% paid{st.next ? ` · Next due ${fmtDate(st.next.due)}` : st.total > 0 ? ' · Fully paid ✓' : ' · No invoice yet'}</span>
+                  <button className="btn small navy" onClick={(e) => { e.stopPropagation(); onInvoice(p); }}>+ New Invoice</button>
+                </div>
+              </article>
             );
           })}
         </div>
+      )}
+    </>
+  );
+}
+
+function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay, onDoc, onReceipt }) {
+  const isStudent = p.kind !== 'client';
+  return (
+    <>
+      <div className="row between no-print">
+        <button className="btn ghost" onClick={back}>← Back to {isStudent ? 'Students' : 'Clients'}</button>
+        <button className="btn" onClick={onInvoice}>+ New Invoice</button>
+      </div>
+      <section className="profile-hero">
+        <div className="avatar big" aria-hidden="true">{initials(p.name)}</div>
+        <div className="profile-hero-info">
+          <div className="k">{isStudent ? 'Institute Student' : 'Agency Client'}</div>
+          <h1>{p.name}</h1>
+          <p>{p.course || (isStudent ? 'Student' : 'Client')}{p.batch ? ' · ' + p.batch + ' batch' : ''}</p>
+          <p className="hero-sub">{[p.address, p.phone, p.startDate ? 'Started ' + fmtDate(p.startDate) : ''].filter(Boolean).join(' · ')}</p>
+        </div>
+      </section>
+      <div className="cards">
+        <div className="card"><div className="k">Total {isStudent ? 'Fees' : 'Billed'}</div><div className="v">{inr(st.total)}</div><div className="s">{st.invs.length} invoice(s)</div></div>
+        <div className="card"><div className="k">Paid</div><div className="v green">{inr(st.paid)}</div><div className="s">{st.pct}% of total</div></div>
+        <div className="card"><div className="k">Remaining</div><div className={'v ' + (st.remaining > 0 ? 'red' : 'green')}>{inr(st.remaining)}</div><div className="s">{st.remaining > 0 ? 'Balance to collect' : 'Fully paid ✓'}</div></div>
+        <div className="card"><div className="k">Next Instalment</div><div className="v" style={{ fontSize: 'clamp(19px,4vw,24px)' }}>{st.next ? fmtDate(st.next.due) : '—'}</div><div className="s">{st.next ? inr(st.next.amount - paidOf(st.next.id)) + ' · ' + st.next.number : 'Nothing due'}</div></div>
+      </div>
+      <div className="progress-wrap">
+        <div className="row between"><b>Payment progress</b><span>{st.pct}% paid</span></div>
+        <div className="progress large"><i style={{ width: st.pct + '%' }} /></div>
+      </div>
+      <h2>Instalment Schedule</h2>
+      {st.invs.length === 0 ? <p style={{ color: '#64748b' }}>No invoices yet for {p.name}. Use + New Invoice to add fees.</p> : (
+        <div className="table-wrap"><table className="table">
+          <thead><tr><th>Invoice</th><th>Due Date</th><th>Amount</th><th>Paid</th><th>Balance</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>{st.invs.map((inv) => {
+            const paid = paidOf(inv.id); const bal = inv.amount - paid; const status = statusOf(inv);
+            return (
+              <tr key={inv.id}>
+                <td data-label="Invoice"><span><b>{inv.number}</b><span className="sub" style={{ display: 'block' }}>{inv.title}</span></span></td>
+                <td data-label="Due Date">{fmtDate(inv.due)}</td>
+                <td data-label="Amount">{inr(inv.amount)}</td>
+                <td data-label="Paid"><b className="green">{inr(paid)}</b></td>
+                <td data-label="Balance"><b className={bal > 0 ? 'red' : 'green'}>{inr(bal)}</b></td>
+                <td data-label="Status"><span className={'pill ' + status}>{status}</span></td>
+                <td data-label="Actions" className="cell-actions"><div className="actions">
+                  <button className="btn small ghost" onClick={() => onDoc(inv)}>Invoice</button>
+                  {bal > 0 && <button className="btn small" onClick={() => onPay(inv)}>Collect</button>}
+                  {bal > 0 && <a className="btn small navy" href={waLink(inv)} target="_blank" rel="noreferrer">WhatsApp</a>}
+                </div></td>
+              </tr>
+            );
+          })}</tbody>
+        </table></div>
+      )}
+      <h2>Payment History</h2>
+      {st.payments.length === 0 ? <p style={{ color: '#64748b' }}>No payments recorded yet for {p.name}.</p> : (
+        <div className="table-wrap"><table className="table">
+          <thead><tr><th>Receipt</th><th>For</th><th>Amount</th><th>Date</th><th>Method</th><th>Actions</th></tr></thead>
+          <tbody>{st.payments.map((pay) => {
+            const inv = st.invs.find((i) => i.id === pay.invoiceId) || {};
+            return (
+              <tr key={pay.id}>
+                <td data-label="Receipt"><b>{pay.receipt}</b></td>
+                <td data-label="For"><span>{inv.number}<span className="sub" style={{ display: 'block' }}>{inv.title}</span></span></td>
+                <td data-label="Amount"><b>{inr(pay.amount)}</b></td>
+                <td data-label="Date">{fmtDate(pay.date)}</td>
+                <td data-label="Method">{pay.method || '—'}</td>
+                <td data-label="Actions" className="cell-actions"><div className="actions"><button className="btn small ghost" onClick={() => onReceipt(pay, inv)}>View Receipt</button></div></td>
+              </tr>
+            );
+          })}</tbody>
+        </table></div>
       )}
     </>
   );

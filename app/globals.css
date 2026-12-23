@@ -308,3 +308,16 @@ footer img{width:44px;height:44px;border-radius:50%;object-fit:cover;margin:0 au
 .att-btn.present.active{background:#e3f6ec;color:var(--green);border-color:#9fd8ba}
 .att-btn.absent.active{background:#fde4e4;color:var(--red);border-color:#f3b3b3}
 @media(max-width:520px){.attendance-toggle{width:100%}.att-btn{flex:1 1 50%}}
+
+/* ---------- Institute / Agency chooser ---------- */
+.chooser-grid{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));margin:24px 0}
+.chooser-card{background:#fff;border:1px solid var(--line);border-radius:24px;padding:clamp(22px,4vw,34px);box-shadow:0 12px 32px rgba(6,24,58,.08);display:flex;flex-direction:column;align-items:flex-start;gap:10px;text-align:left;min-width:0;transition:transform .15s ease,box-shadow .15s ease,border-color .15s ease}
+.chooser-card:hover,.chooser-card:focus-visible{border-color:#c9d9f6;box-shadow:0 18px 42px rgba(6,24,58,.14);transform:translateY(-2px)}
+.chooser-icon{font-size:44px;line-height:1}
+.chooser-title{font-size:clamp(26px,5vw,34px);font-weight:800;color:var(--navy);line-height:1.1}
+.chooser-sub{color:var(--muted);font-size:16px}
+.chooser-meta{font-weight:700;color:var(--blue);overflow-wrap:anywhere}
+.chooser-card .btn{margin-top:8px;width:100%}
+.attendance-toggle{flex-wrap:wrap;justify-content:flex-end}
+.att-wa{align-self:center}
+@media(max-width:520px){.attendance-toggle{justify-content:stretch}.att-wa{flex:1 1 100%;text-align:center}}

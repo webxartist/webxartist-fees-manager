@@ -65,6 +65,7 @@ const categoriesOf = (data) => {
 export default function Home() {
   const [data, setData] = useState(SEED);
   const [tab, setTab] = useState('dashboard');
+  const [section, setSection] = useState(null); // null = chooser, 'institute' | 'agency'
   const [menuOpen, setMenuOpen] = useState(false);
   const [modal, setModal] = useState(null);
   const [doc, setDoc] = useState(null);
@@ -101,6 +102,7 @@ export default function Home() {
   const doLogout = async () => {
     try { await fetch('/api/logout', { method: 'POST' }); } catch (e) {}
     loaded.current = false;
+    setSection(null); setTab('dashboard'); setProfileId(null); setDoc(null);
     setAuthed(false);
   };
   useEffect(() => {
@@ -143,9 +145,23 @@ export default function Home() {
         if (inv.due < todayISO()) overduePeople.add(inv.personId);
       }
     });
-    data.payments.forEach((p) => { if (p.date && p.date.slice(0, 7) === month) collected += p.amount; });
-    const expenses = (Array.isArray(data.expenses) ? data.expenses : []).filter((e) => e.date && e.date.slice(0, 7) === month).reduce((sum, e) => sum + Number(e.amount || 0), 0);
-    return { instDue, agencyDue, total: instDue + agencyDue, collected, expenses, net: collected - expenses, overdue: overduePeople.size };
+    let instCollected = 0, agencyCollected = 0;
+    const invPerson = {};
+    data.invoices.forEach((inv) => { invPerson[inv.id] = inv.personId; });
+    data.payments.forEach((p) => {
+      if (p.date && p.date.slice(0, 7) === month) {
+        collected += p.amount;
+        if (person(invPerson[p.invoiceId]).kind === 'client') agencyCollected += p.amount; else instCollected += p.amount;
+      }
+    });
+    const monthExpenses = (Array.isArray(data.expenses) ? data.expenses : []).filter((e) => e.date && e.date.slice(0, 7) === month);
+    const sumExp = (cats) => monthExpenses.filter((e) => cats.includes(e.category)).reduce((sum, e) => sum + Number(e.amount || 0), 0);
+    const expenses = monthExpenses.reduce((sum, e) => sum + Number(e.amount || 0), 0);
+    const instExpenses = sumExp(['Institute', 'Other']);
+    const agencyExpenses = sumExp(['Agency', 'Other']);
+    const overdueInst = [...overduePeople].filter((id) => person(id).kind !== 'client').length;
+    const overdueAgency = [...overduePeople].filter((id) => person(id).kind === 'client').length;
+    return { instDue, agencyDue, total: instDue + agencyDue, collected, instCollected, agencyCollected, expenses, instExpenses, agencyExpenses, net: collected - expenses, instNet: instCollected - instExpenses, agencyNet: agencyCollected - agencyExpenses, overdue: overduePeople.size, overdueInst, overdueAgency };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data]);
 
@@ -252,22 +268,31 @@ export default function Home() {
 
   function exportCSV() {
     const rows = [['Invoice', 'Name', 'Type', 'Category', 'Student Status', 'Course Duration (months)', 'Title', 'Amount', 'Paid', 'Balance', 'Due Date', 'Status']];
-    data.invoices.forEach((inv) => {
+    data.invoices.filter((inv) => !section || (section === 'agency') === (person(inv.personId).kind === 'client')).forEach((inv) => {
       const p = person(inv.personId);
       rows.push([inv.number, p.name || '', p.kind || '', p.kind === 'client' ? inferClientCategory(p) + ' / ' + billingType(p) : inferCategory(p), studentStatus(p), p.kind === 'client' ? '' : (durationMonths(p) || ''), inv.title, inv.amount, paidOf(inv.id), inv.amount - paidOf(inv.id), inv.due, statusOf(inv)]);
     });
     const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
-    a.download = 'webxartist-fees-export.csv';
+    a.download = 'webxartist-' + (section || 'fees') + '-export.csv';
     a.click();
   }
 
-  const tabs = [
-    ['dashboard', 'Dashboard'], ['students', 'Students'], ['clients', 'Clients'],
-    ['enquiries', 'Enquiries'], ['expenses', 'Expenses'], ['attendance', 'Attendance'],
-    ['invoices', 'Invoices'], ['payments', 'Payments'], ['settings', 'Settings'],
-  ];
+  const isAgency = section === 'agency';
+  const sectionKind = isAgency ? 'client' : 'student';
+  const tabs = !section ? [] : isAgency
+    ? [['dashboard', 'Dashboard'], ['clients', 'Clients'], ['expenses', 'Expenses'], ['invoices', 'Invoices'], ['payments', 'Payments'], ['settings', 'Settings']]
+    : [['dashboard', 'Dashboard'], ['students', 'Students'], ['enquiries', 'Enquiries'], ['expenses', 'Expenses'], ['attendance', 'Attendance'], ['invoices', 'Invoices'], ['payments', 'Payments'], ['settings', 'Settings']];
+  const inSection = (pid) => (person(pid).kind === 'client') === isAgency;
+  const sectionCollectNow = collectNow.filter((row) => inSection(row.personId));
+  const sectionInvoices = data.invoices.filter((inv) => inSection(inv.personId));
+  const sectionPayments = data.payments.filter((pay) => { const inv = data.invoices.find((i) => i.id === pay.invoiceId); return inv && inSection(inv.personId); });
+  const openSection = (sec) => { setSection(sec); setTab('dashboard'); setMenuOpen(false); setDoc(null); setProfileId(null); setSelectedCategory(null); setSelectedClientCategory(null); if (typeof window !== 'undefined') window.scrollTo({ top: 0 }); };
+  const goHome = () => { setSection(null); setTab('dashboard'); setMenuOpen(false); setDoc(null); setProfileId(null); setSelectedCategory(null); setSelectedClientCategory(null); };
+  const studentsCount = data.people.filter((x) => x.kind !== 'client').length;
+  const clientsCount = data.people.filter((x) => x.kind === 'client').length;
+  const monthlyClients = data.people.filter((x) => x.kind === 'client' && billingType(x) === 'Monthly').length;
 
   if (authed === null) {
     return (
@@ -305,9 +330,10 @@ export default function Home() {
     <div>
       <header className="topbar">
         <img src="/logo.jpg" alt="WebXArtist logo" />
-        <div className="brand"><b>WebXArtist</b><span>Fees &amp; Invoice Manager</span></div>
+        <div className="brand"><b>WebXArtist{section ? (isAgency ? ' Agency' : ' Institute') : ''}</b><span>Fees &amp; Invoice Manager</span></div>
         <button className="burger" type="button" aria-label={menuOpen ? 'Close menu' : 'Open menu'} aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? '✕' : '☰'}</button>
         <nav className={'nav' + (menuOpen ? ' open' : '')}>
+          {section && <button onClick={goHome}>⌂ Home / Switch</button>}
           {tabs.map(([k, label]) => (
             <button key={k} className={tab === k ? 'active' : ''} onClick={() => { setTab(k); setMenuOpen(false); setDoc(null); setProfileId(null); setSelectedCategory(null); setSelectedClientCategory(null); }}>{label}</button>
           ))}
@@ -316,7 +342,31 @@ export default function Home() {
       </header>
 
       <main className="wrap">
-        {doc ? (
+        {!section ? (
+          <>
+            <section className="hero rounded-3xl shadow-xl">
+              <h1>WebXArtist Institute &amp; Agency</h1>
+              <p>Choose a section to open its dashboard. Institute and Agency accounts stay separate.</p>
+            </section>
+            <div className="chooser-grid">
+              <button type="button" className="chooser-card" onClick={() => openSection('institute')}>
+                <span className="chooser-icon" aria-hidden="true">🎓</span>
+                <span className="chooser-title">Institute</span>
+                <span className="chooser-sub">Students, fees, attendance and admission enquiries</span>
+                <span className="chooser-meta">{studentsCount} student(s) · Fees due {inr(stats.instDue)}</span>
+                <span className="btn navy">Open Institute Dashboard</span>
+              </button>
+              <button type="button" className="chooser-card" onClick={() => openSection('agency')}>
+                <span className="chooser-icon" aria-hidden="true">💼</span>
+                <span className="chooser-title">Agency</span>
+                <span className="chooser-sub">Clients, monthly and one-time payments, agency expenses</span>
+                <span className="chooser-meta">{clientsCount} client(s) ({monthlyClients} monthly) · Dues {inr(stats.agencyDue)}</span>
+                <span className="btn navy">Open Agency Dashboard</span>
+              </button>
+            </div>
+            <div className="note"><b>Database:</b> {mode === 'mongodb' ? 'Connected to MongoDB Atlas (free tier) — data is saved in the cloud.' : 'Sample mode — connect free MongoDB Atlas (set MONGODB_URI) to save data in the cloud on every device.'}</div>
+          </>
+        ) : doc ? (
           <Document doc={doc} data={data} person={person} paidOf={paidOf} statusOf={statusOf} back={() => setDoc(null)} />
         ) : profileId && person(profileId).id ? (
           <PersonProfile p={person(profileId)} st={personStats(profileId)} paidOf={paidOf} statusOf={statusOf} waLink={waLink}
@@ -329,25 +379,26 @@ export default function Home() {
         ) : tab === 'dashboard' ? (
           <>
             <section className="hero rounded-3xl shadow-xl">
-              <h1>WebXArtist Institute &amp; Agency</h1>
-              <p>Student fees, agency invoices, receipts and payment reminders — everything in one place.</p>
+              <h1>WebXArtist {isAgency ? 'Agency' : 'Institute'}</h1>
+              <p>{isAgency ? 'Clients, monthly and one-time payments, invoices and reminders.' : 'Student fees, attendance, admission enquiries, receipts and reminders.'}</p>
             </section>
             <div className="cards grid gap-4">
-              <div className="card"><div className="k">Total Outstanding</div><div className="v">{inr(stats.total)}</div><div className="s">Institute + Agency</div></div>
-              <div className="card"><div className="k">Institute Dues</div><div className="v">{inr(stats.instDue)}</div><div className="s">Student fees balance</div></div>
-              <div className="card"><div className="k">Agency Dues</div><div className="v">{inr(stats.agencyDue)}</div><div className="s">Client invoice balance</div></div>
-              <div className="card"><div className="k">Collected This Month</div><div className="v">{inr(stats.collected)}</div><div className="s">{stats.overdue} person(s) with pending payment</div></div>
-              <div className="card"><div className="k">Expenses This Month</div><div className="v">{inr(stats.expenses)}</div><div className="s">Institute + Agency + Other</div></div>
-              <div className="card"><div className="k">Collection - Expenses</div><div className={'v ' + (stats.net >= 0 ? 'green' : 'red')}>{inr(stats.net)}</div><div className="s">This month balance</div></div>
+              <div className="card"><div className="k">{isAgency ? 'Agency Dues' : 'Institute Fees Due'}</div><div className="v">{inr(isAgency ? stats.agencyDue : stats.instDue)}</div><div className="s">{isAgency ? 'Client invoice balance' : 'Student fees balance'}</div></div>
+              <div className="card"><div className="k">{isAgency ? 'Clients' : 'Students'}</div><div className="v">{isAgency ? clientsCount : studentsCount}</div><div className="s">{isAgency ? monthlyClients + ' monthly · ' + (clientsCount - monthlyClients) + ' one-time' : data.people.filter((x) => x.kind !== 'client' && studentStatus(x) === 'Active').length + ' active'}</div></div>
+              <div className="card"><div className="k">Collected This Month</div><div className="v">{inr(isAgency ? stats.agencyCollected : stats.instCollected)}</div><div className="s">{isAgency ? stats.overdueAgency : stats.overdueInst} {isAgency ? 'client(s)' : 'student(s)'} with pending payment</div></div>
+              <div className="card"><div className="k">Expenses This Month</div><div className="v">{inr(isAgency ? stats.agencyExpenses : stats.instExpenses)}</div><div className="s">{isAgency ? 'Agency' : 'Institute'} + Other expenses</div></div>
+              <div className="card"><div className="k">Collection - Expenses</div><div className={'v ' + ((isAgency ? stats.agencyNet : stats.instNet) >= 0 ? 'green' : 'red')}>{inr(isAgency ? stats.agencyNet : stats.instNet)}</div><div className="s">This month balance</div></div>
             </div>
             <div className="row no-print">
-              <button className="btn" onClick={() => setModal({ type: 'person', kind: 'student' })}>+ Add Student</button>
-              <button className="btn navy" onClick={() => setModal({ type: 'person', kind: 'client' })}>+ Add Client</button>
+              {isAgency
+                ? <button className="btn navy" onClick={() => setModal({ type: 'person', kind: 'client' })}>+ Add Client</button>
+                : <button className="btn" onClick={() => setModal({ type: 'person', kind: 'student' })}>+ Add Student</button>}
               <button className="btn ghost" onClick={() => setModal({ type: 'invoice' })}>+ New Invoice</button>
               <button className="btn ghost" onClick={exportCSV}>Export CSV (Excel)</button>
+              <button className="btn ghost" onClick={goHome}>⌂ Switch Section</button>
             </div>
             <h2>Collect Now</h2>
-            <CollectNowTable list={collectNow} person={person} waLink={waLink} onProfile={openProfile}
+            <CollectNowTable list={sectionCollectNow} person={person} waLink={waLink} onProfile={openProfile}
               onPay={(inv) => setModal({ type: 'payment', inv })} empty="Nothing due. All payments are clear." />
             <div className="note"><b>Database:</b> {mode === 'mongodb' ? 'Connected to MongoDB Atlas (free tier) — data is saved in the cloud.' : 'Sample mode — connect free MongoDB Atlas (set MONGODB_URI) to save data in the cloud on every device.'} Use Export CSV regularly as backup.</div>
           </>
@@ -364,15 +415,15 @@ export default function Home() {
               <button className="btn" onClick={() => setModal({ type: 'invoice' })}>+ New Invoice</button>
             </div>
             <div style={{ height: 14 }} />
-            <InvoiceTable list={[...data.invoices].sort((a, b) => b.id - a.id)} person={person} paidOf={paidOf} statusOf={statusOf} waLink={waLink} onProfile={openProfile}
+            <InvoiceTable list={[...sectionInvoices].sort((a, b) => b.id - a.id)} person={person} paidOf={paidOf} statusOf={statusOf} waLink={waLink} onProfile={openProfile}
               onPay={(inv) => setModal({ type: 'payment', inv })} onDoc={(inv) => setDoc({ type: 'invoice', inv })} empty="No invoices yet." />
           </>
         ) : tab === 'payments' ? (
           <>
             <h2>Payments &amp; Receipts</h2>
-            {data.payments.length === 0 ? <p>No payments recorded yet.</p> : (
+            {sectionPayments.length === 0 ? <p>No payments recorded yet.</p> : (
               <div className="table-wrap"><table className="table"><thead><tr><th>Receipt</th><th>Name</th><th>Amount</th><th>Date</th><th>Actions</th></tr></thead>
-                <tbody>{[...data.payments].sort((a, b) => b.id - a.id).map((p) => {
+                <tbody>{[...sectionPayments].sort((a, b) => b.id - a.id).map((p) => {
                   const inv = data.invoices.find((i) => i.id === p.invoiceId) || {};
                   return (<tr key={p.id}><td data-label="Receipt"><b>{p.receipt}</b></td><td data-label="Name"><span><button type="button" className="name-link" onClick={() => openProfile(inv.personId)}>{person(inv.personId).name}</button><span className="sub" style={{ display: 'block' }}>{inv.title}</span></span></td>
                     <td data-label="Amount"><b>{inr(p.amount)}</b></td><td data-label="Date">{fmtDate(p.date)}</td>
@@ -383,7 +434,7 @@ export default function Home() {
         ) : tab === 'enquiries' ? (
           <Enquiries data={data} setData={setData} onAdd={() => setModal({ type: 'enquiry' })} />
         ) : tab === 'expenses' ? (
-          <Expenses data={data} setData={setData} onAdd={() => setModal({ type: 'expense' })} />
+          <Expenses data={data} setData={setData} scope={isAgency ? 'Agency' : 'Institute'} onAdd={() => setModal({ type: 'expense' })} />
         ) : tab === 'attendance' ? (
           <Attendance data={data} setData={setData} />
         ) : (
@@ -414,7 +465,7 @@ export default function Home() {
               setData((d) => ({ ...d, people: [...d.people, { ...p, id: d.counters.person }], counters: { ...d.counters, person: d.counters.person + 1 } }));
               setModal(null);
             }} />}
-            {modal.type === 'invoice' && <InvoiceForm data={data} presetPerson={modal.personId} close={() => setModal(null)} save={(inv, count) => {
+            {modal.type === 'invoice' && <InvoiceForm data={{ ...data, people: modal.personId ? data.people : data.people.filter((x) => (x.kind === 'client') === isAgency) }} presetPerson={modal.personId} close={() => setModal(null)} save={(inv, count) => {
               setData((d) => {
                 const per = Math.round(inv.amount / count);
                 const list = [];
@@ -437,7 +488,7 @@ export default function Home() {
               setData((d) => ({ ...d, enquiries: [...(Array.isArray(d.enquiries) ? d.enquiries : []), { ...enq, id: Date.now() }] }));
               setModal(null);
             }} />}
-            {modal.type === 'expense' && <ExpenseForm close={() => setModal(null)} save={(exp) => {
+            {modal.type === 'expense' && <ExpenseForm presetCategory={isAgency ? 'Agency' : 'Institute'} close={() => setModal(null)} save={(exp) => {
               setData((d) => ({ ...d, expenses: [...(Array.isArray(d.expenses) ? d.expenses : []), { ...exp, id: Date.now() }] }));
               setModal(null);
             }} />}
@@ -533,21 +584,23 @@ function EnquiryForm({ save, close }) {
   );
 }
 
-function Expenses({ data, setData, onAdd }) {
+function Expenses({ data, setData, onAdd, scope }) {
   const month = todayISO().slice(0, 7);
-  const all = [...(Array.isArray(data.expenses) ? data.expenses : [])].sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.id - a.id);
+  const scopeCats = scope ? [scope, 'Other'] : EXPENSE_CATEGORIES;
+  const all = [...(Array.isArray(data.expenses) ? data.expenses : [])].filter((e) => scopeCats.includes(e.category)).sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.id - a.id);
   const monthList = all.filter((e) => e.date && e.date.slice(0, 7) === month);
   const monthTotal = monthList.reduce((s, e) => s + Number(e.amount || 0), 0);
-  const collected = data.payments.filter((p) => p.date && p.date.slice(0, 7) === month).reduce((s, p) => s + p.amount, 0);
+  const invPerson = {}; data.invoices.forEach((inv) => { invPerson[inv.id] = inv.personId; });
+  const collected = data.payments.filter((p) => p.date && p.date.slice(0, 7) === month && (!scope || ((data.people.find((x) => x.id === invPerson[p.invoiceId]) || {}).kind === 'client') === (scope === 'Agency'))).reduce((s, p) => s + p.amount, 0);
   return (
     <>
       <div className="row between">
-        <h2 style={{ margin: 0 }}>Expenses</h2>
+        <h2 style={{ margin: 0 }}>{scope ? scope + ' ' : ''}Expenses</h2>
         <button className="btn" onClick={onAdd}>+ Add Expense</button>
       </div>
       <div className="cards grid gap-4">
         <div className="card"><div className="k">Expenses This Month</div><div className="v">{inr(monthTotal)}</div><div className="s">{monthList.length} expense(s)</div></div>
-        {EXPENSE_CATEGORIES.map((c) => (
+        {scopeCats.map((c) => (
           <div className="card" key={c}><div className="k">{c} This Month</div><div className="v">{inr(monthList.filter((e) => e.category === c).reduce((s, e) => s + Number(e.amount || 0), 0))}</div><div className="s">{c} expenses</div></div>
         ))}
         <div className="card"><div className="k">Collection - Expenses</div><div className={'v ' + (collected - monthTotal >= 0 ? 'green' : 'red')}>{inr(collected - monthTotal)}</div><div className="s">Collected {inr(collected)} this month</div></div>
@@ -572,8 +625,8 @@ function Expenses({ data, setData, onAdd }) {
   );
 }
 
-function ExpenseForm({ save, close }) {
-  const [f, setF] = useState({ title: '', amount: '', date: todayISO(), category: 'Institute' });
+function ExpenseForm({ save, close, presetCategory }) {
+  const [f, setF] = useState({ title: '', amount: '', date: todayISO(), category: presetCategory || 'Institute' });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (f.title.trim() && Number(f.amount) > 0) save({ ...f, title: f.title.trim(), amount: Number(f.amount) }); }}>
@@ -607,6 +660,11 @@ function Attendance({ data, setData }) {
     const nextRecords = { ...((existing && existing.records) || {}), [personId]: value };
     return { ...d, attendance: existing ? all.map((a) => a.date === date ? { ...a, records: nextRecords } : a) : [...all, { date, records: nextRecords }] };
   });
+  const absentWa = (p) => {
+    const num = (p.phone || '').replace(/\D/g, '');
+    const msg = `Hello,\nThis is WebXArtist Institute.\n${p.name} was absent today (${fmtDate(date)}) from ${p.course || inferCategory(p)} class.\nPlease let us know the reason. Thank you!`;
+    return `https://wa.me/${num ? (num.length === 10 ? '91' + num : num) : ''}?text=${encodeURIComponent(msg)}`;
+  };
   const markAll = (value) => setData((d) => {
     const all = Array.isArray(d.attendance) ? d.attendance : [];
     const nextRecords = {};
@@ -642,12 +700,15 @@ function Attendance({ data, setData }) {
               <div className="attendance-toggle" role="group" aria-label={`Attendance for ${p.name}`}>
                 <button type="button" className={'att-btn present' + (records[p.id] === 'P' ? ' active' : '')} aria-pressed={records[p.id] === 'P'} onClick={() => setRecord(p.id, 'P')}>Present</button>
                 <button type="button" className={'att-btn absent' + (records[p.id] === 'A' ? ' active' : '')} aria-pressed={records[p.id] === 'A'} onClick={() => setRecord(p.id, 'A')}>Absent</button>
+                {records[p.id] === 'A' && (p.phone
+                  ? <a className="btn small navy att-wa" href={absentWa(p)} target="_blank" rel="noreferrer">WhatsApp Parent</a>
+                  : <span className="sub att-wa">No WhatsApp number saved</span>)}
               </div>
             </div>
           ))}
         </div>
       )}
-      <div className="note">Attendance saves automatically for the selected date when you tap Present or Absent.</div>
+      <div className="note">Attendance saves automatically for the selected date when you tap Present or Absent. For an absent student, tap WhatsApp Parent to send the absent message to the saved number.</div>
     </>
   );
 }

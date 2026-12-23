@@ -1,0 +1,32 @@
+name: Unpack fees app
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack zip into repository root
+        run: |
+          set -e
+          unzip -l webxartist-fees-manager.zip
+          mkdir -p /tmp/unpack
+          unzip -o webxartist-fees-manager.zip -d /tmp/unpack
+          rm -rf /tmp/unpack/__MACOSX
+          PKG=$(find /tmp/unpack -maxdepth 3 -name package.json | head -n 1)
+          if [ -n "$PKG" ]; then SRC=$(dirname "$PKG"); else SRC=/tmp/unpack; fi
+          echo "Source: $SRC"
+          ls -la "$SRC"
+          rm -rf "$SRC/.github" "$SRC/.git"
+          find "$SRC" -maxdepth 1 -name '.env*' ! -name '.env.example' -delete
+          find . -mindepth 1 -maxdepth 1 ! -name '.git' ! -name '.github' ! -name 'webxartist-fees-manager.zip' -exec rm -rf {} +
+          cp -a "$SRC"/. ./
+          rm -f webxartist-fees-manager.zip
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -m "Update fees app: natural WhatsApp reminder, no stars"
+          git push origin HEAD:main

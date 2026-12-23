@@ -376,6 +376,7 @@ export default function Home() {
             onPay={(inv) => setModal({ type: 'payment', inv })}
             onDoc={(inv) => setDoc({ type: 'invoice', inv })}
             onReceipt={(pay, inv) => setDoc({ type: 'receipt', pay, inv })}
+            onEdit={() => setModal({ type: 'editPerson', personId: profileId })}
             onToggleStatus={() => setData((d) => ({ ...d, people: d.people.map((x) => x.id === profileId ? { ...x, category: x.kind === 'client' ? inferClientCategory(x) : inferCategory(x), status: studentStatus(x) === 'Completed' ? 'Active' : 'Completed' } : x) }))} />
         ) : tab === 'dashboard' ? (
           <>
@@ -464,6 +465,13 @@ export default function Home() {
             }} />}
             {modal.type === 'person' && <PersonForm kind={modal.kind} categories={modal.kind === 'client' ? clientCategoriesOf(data) : categoriesOf(data)} presetCategory={modal.category || (modal.kind === 'client' ? selectedClientCategory : selectedCategory)} close={() => setModal(null)} save={(p) => {
               setData((d) => ({ ...d, people: [...d.people, { ...p, id: d.counters.person }], counters: { ...d.counters, person: d.counters.person + 1 } }));
+              setModal(null);
+            }} />}
+            {modal.type === 'editPerson' && person(modal.personId).id && <PersonForm kind={person(modal.personId).kind === 'client' ? 'client' : 'student'} initial={person(modal.personId)} categories={person(modal.personId).kind === 'client' ? clientCategoriesOf(data) : categoriesOf(data)} close={() => setModal(null)} save={(edited) => {
+              // Update ONLY profile fields. Invoices, payments, amounts and
+              // dates are never touched by an edit.
+              setData((d) => ({ ...d, people: d.people.map((x) => x.id === modal.personId ? { ...x, name: edited.name, phone: edited.phone, course: edited.course, category: edited.category, batch: edited.batch, address: edited.address, status: edited.status, ...(x.kind === 'client' ? { billingType: edited.billingType } : (edited.durationMonths ? { durationMonths: edited.durationMonths } : { durationMonths: undefined })) } : x) }));
+              if (person(modal.personId).kind === 'client') setSelectedClientCategory(edited.category); else setSelectedCategory(edited.category);
               setModal(null);
             }} />}
             {modal.type === 'invoice' && <InvoiceForm data={{ ...data, people: modal.personId ? data.people : data.people.filter((x) => (x.kind === 'client') === isAgency) }} presetPerson={modal.personId} close={() => setModal(null)} save={(inv, count) => {
@@ -894,7 +902,7 @@ function PeopleList({ kind, data, personStats, onAdd, onInvoice, onProfile, sele
   );
 }
 
-function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay, onDoc, onReceipt, onToggleStatus }) {
+function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay, onDoc, onReceipt, onToggleStatus, onEdit }) {
   const isStudent = p.kind !== 'client';
   return (
     <>
@@ -902,6 +910,7 @@ function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay
         <button className="btn ghost" onClick={back}>← Back to {isStudent ? 'Students' : 'Clients'}</button>
         <div className="actions">
           {<button className="btn ghost" onClick={onToggleStatus}>{studentStatus(p) === 'Completed' ? 'Mark Active Again' : 'Mark Completed'}</button>}
+          <button className="btn navy" onClick={onEdit}>Edit Profile</button>
           <button className="btn" onClick={onInvoice}>+ New Invoice</button>
         </div>
       </div>
@@ -987,23 +996,31 @@ function CategoryForm({ save, close, kind }) {
   );
 }
 
-function PersonForm({ kind, save, close, categories = DEFAULT_CATEGORIES, presetCategory }) {
-  const [f, setF] = useState({ kind, name: '', phone: '', course: '', durationMonths: '', batch: '', address: '', startDate: todayISO(), category: presetCategory || categories[0] || 'Web Development', status: 'Active', billingType: 'One-Time' });
+function PersonForm({ kind, save, close, categories = DEFAULT_CATEGORIES, presetCategory, initial }) {
+  const editing = Boolean(initial && initial.id);
+  const initialCategory = editing ? (kind === 'client' ? inferClientCategory(initial) : inferCategory(initial)) : '';
+  const categoryOptions = initialCategory && !categories.some((c) => c.toLowerCase() === initialCategory.toLowerCase()) ? [initialCategory, ...categories] : categories;
+  const [f, setF] = useState(editing ? {
+    kind, name: initial.name || '', phone: initial.phone || '', course: initial.course || '',
+    durationMonths: durationMonths(initial) || '', batch: initial.batch || '', address: initial.address || '',
+    startDate: initial.startDate || todayISO(), category: initialCategory || categories[0] || 'Web Development',
+    status: studentStatus(initial), billingType: billingType(initial),
+  } : { kind, name: '', phone: '', course: '', durationMonths: '', batch: '', address: '', startDate: todayISO(), category: presetCategory || categories[0] || 'Web Development', status: 'Active', billingType: 'One-Time' });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   return (
-    <form onSubmit={(e) => { e.preventDefault(); if (!f.name.trim()) return; const payload = { ...f }; if (kind === 'student') { const n = Math.round(Number(f.durationMonths)); if (Number.isFinite(n) && n > 0) payload.durationMonths = n; else delete payload.durationMonths; } else { delete payload.durationMonths; } save(payload); }}>
-      <h3>Add {kind === 'student' ? 'Student' : 'Client'}</h3>
+    <form onSubmit={(e) => { e.preventDefault(); if (!f.name.trim()) return; const payload = { ...f, name: f.name.trim(), phone: (f.phone || '').trim(), course: (f.course || '').trim(), batch: (f.batch || '').trim(), address: (f.address || '').trim() }; if (kind === 'student') { const n = Math.round(Number(f.durationMonths)); if (Number.isFinite(n) && n > 0) payload.durationMonths = n; else delete payload.durationMonths; } else { delete payload.durationMonths; } save(payload); }}>
+      <h3>{editing ? 'Edit' : 'Add'} {kind === 'student' ? 'Student' : 'Client'}{editing ? ' Profile' : ''}</h3>
       <label>Full Name *</label><input required value={f.name} onChange={set('name')} placeholder="e.g. Ameen Khan" />
       <label>WhatsApp Number</label><input type="tel" inputMode="tel" autoComplete="tel" value={f.phone} onChange={set('phone')} placeholder="10-digit mobile number" />
-      {<><label>{kind === 'student' ? 'Category' : 'Service Category'} *</label><select value={f.category} onChange={set('category')} required>{categories.map((c) => <option key={c} value={c}>{c}</option>)}</select></>}
+      {<><label>{kind === 'student' ? 'Category' : 'Service Category'} *</label><select value={f.category} onChange={set('category')} required>{categoryOptions.map((c) => <option key={c} value={c}>{c}</option>)}</select></>}
       {kind === 'client' && <><label>Billing Type *</label><select value={f.billingType} onChange={set('billingType')} required><option>One-Time</option><option>Monthly</option></select></>}
       <label>{kind === 'student' ? 'Course Name' : 'Service'}</label><input value={f.course} onChange={set('course')} placeholder={kind === 'student' ? 'e.g. Full Stack (MERN Stack)' : 'e.g. Website Design'} />
       {<><label>Status</label><select value={f.status} onChange={set('status')}><option>Active</option><option>Completed</option></select></>}
       {kind === 'student' && <><label>Duration (months)</label><input type="number" inputMode="numeric" min="1" max="60" step="1" value={f.durationMonths} onChange={set('durationMonths')} placeholder="e.g. 6" /></>}
-      {kind === 'student' && <><label>Batch</label><input value={f.batch} onChange={set('batch')} placeholder="Morning / Evening" /></>}
+      <><label>{kind === 'student' ? 'Batch' : 'Group / Batch'}</label><input value={f.batch} onChange={set('batch')} placeholder={kind === 'student' ? 'Morning / Evening' : 'e.g. Monthly Clients'} /></>
       <label>Address</label><input value={f.address} onChange={set('address')} placeholder="Area, Mumbra" />
       <div className="form-actions">
-        <button className="btn" type="submit">Save</button>
+        <button className="btn" type="submit">{editing ? 'Save Changes' : 'Save'}</button>
         <button className="btn ghost" type="button" onClick={close}>Cancel</button>
       </div>
     </form>

@@ -123,8 +123,20 @@ export default function Home() {
   function waLink(inv) {
     const p = person(inv.personId);
     const bal = inv.amount - paidOf(inv.id);
-    const upi = data.settings.upiId ? `\nPay via UPI: ${data.settings.upiId}` : '';
-    const msg = `Hello ${p.name}, this is WebXArtist Institute & Agency. Your payment of ${inr(bal)} for ${inv.title} (Invoice ${inv.number}) is due on ${fmtDate(inv.due)}. Please pay by the due date.${upi}\nThank you!`;
+    const forWhat = p.course || inv.title;
+    const lines = [
+      `Hello *${p.name}*,`,
+      '*WebXArtist Institute & Agency*',
+      p.kind === 'client' ? 'Payment Reminder' : 'Fees Reminder',
+      '',
+      `*Amount:* ${inr(bal)}`,
+      `*For:* ${forWhat}`,
+      `*Due Date:* ${fmtDate(inv.due)}`,
+      `*Invoice:* ${inv.number}`,
+    ];
+    if (data.settings.upiId) lines.push(`*Pay via UPI:* ${data.settings.upiId}`);
+    lines.push('', 'Please pay by the due date. Thank you!');
+    const msg = lines.join('\n');
     const num = (p.phone || '').replace(/\D/g, '');
     return `https://wa.me/${num ? (num.length === 10 ? '91' + num : num) : ''}?text=${encodeURIComponent(msg)}`;
   }

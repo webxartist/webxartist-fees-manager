@@ -1,0 +1,51 @@
+name: Unpack app zip (one-off)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/unpack.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: unpack-app-zip
+  cancel-in-progress: false
+
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Unpack zip into repository root and push
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP="webxartist-fees-manager.zip"
+          test -f "$ZIP"
+          unzip -l "$ZIP"
+          if unzip -Z1 "$ZIP" | grep -Eq '(^|/)(app|lib|public)/'; then
+            rm -rf app lib public
+          fi
+          unzip -o "$ZIP"
+          if [ -d webxartist-fees-manager ]; then
+            cp -a webxartist-fees-manager/. .
+            rm -rf webxartist-fees-manager
+          fi
+          rm -rf __MACOSX
+          find . -path ./.git -prune -o -name .DS_Store -type f -delete
+          rm -f "$ZIP" .github/workflows/unpack.yml
+          rmdir .github/workflows .github 2>/dev/null || true
+          test -f package.json
+          test -d app
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -m "Update fees app: student and client category systems"
+          git push origin HEAD:main

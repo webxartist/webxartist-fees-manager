@@ -1,0 +1,33 @@
+name: Unpack fees app update
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack zip into repository root
+        run: |
+          set -e
+          test -f webxartist-fees-manager.zip
+          rm -rf /tmp/unpack && mkdir -p /tmp/unpack
+          unzip -q webxartist-fees-manager.zip -d /tmp/unpack
+          src=/tmp/unpack
+          if [ ! -f "$src/package.json" ]; then
+            inner=$(find /tmp/unpack -maxdepth 2 -name package.json | head -n 1)
+            if [ -n "$inner" ]; then src=$(dirname "$inner"); fi
+          fi
+          echo "Unpacking from: $src"
+          ls -la "$src"
+          rsync -a --exclude='.git/' --exclude='.github/' --exclude='node_modules/' --exclude='.next/' --exclude='.env' --exclude='.env.local' --exclude='.env.production' --exclude='webxartist-fees-manager.zip' "$src"/ ./
+          rm -f webxartist-fees-manager.zip .github/workflows/unpack-fees.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -m "Update fees app (course duration display)"
+          git push origin main

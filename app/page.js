@@ -73,15 +73,38 @@ export default function Home() {
   const [selectedClientCategory, setSelectedClientCategory] = useState(null);
 
   const [mode, setMode] = useState('sample');
+  const [authed, setAuthed] = useState(null); // null = checking, false = login screen, true = app
+  const [loginForm, setLoginForm] = useState({ username: '', password: '' });
+  const [loginError, setLoginError] = useState('');
+  const [loginBusy, setLoginBusy] = useState(false);
   const loaded = useRef(false);
+  const loadState = () => fetch('/api/state').then((r) => {
+    if (r.status === 401) { setAuthed(false); return null; }
+    return r.json();
+  }).then((j) => {
+    if (j && j.data) { setData({ ...j.data, enquiries: Array.isArray(j.data.enquiries) ? j.data.enquiries : [], expenses: Array.isArray(j.data.expenses) ? j.data.expenses : [], attendance: Array.isArray(j.data.attendance) ? j.data.attendance : [] }); setMode(j.mode || 'sample'); setAuthed(true); }
+    loaded.current = true;
+  }).catch(() => { loaded.current = true; });
+  useEffect(() => { loadState(); }, []);
+  const doLogin = async (e) => {
+    e.preventDefault();
+    setLoginBusy(true); setLoginError('');
+    try {
+      const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(loginForm) });
+      if (!r.ok) { setLoginError('Wrong username or password.'); setLoginBusy(false); return; }
+      setLoginForm({ username: '', password: '' });
+      loaded.current = false;
+      await loadState();
+    } catch (err) { setLoginError('Login failed. Please try again.'); }
+    setLoginBusy(false);
+  };
+  const doLogout = async () => {
+    try { await fetch('/api/logout', { method: 'POST' }); } catch (e) {}
+    loaded.current = false;
+    setAuthed(false);
+  };
   useEffect(() => {
-    fetch('/api/state').then((r) => r.json()).then((j) => {
-      if (j && j.data) { setData(j.data); setMode(j.mode || 'sample'); }
-      loaded.current = true;
-    }).catch(() => { loaded.current = true; });
-  }, []);
-  useEffect(() => {
-    if (!loaded.current) return;
+    if (!loaded.current || !authed) return;
     try { localStorage.setItem('webxartist-fees-v1', JSON.stringify(data)); } catch (e) {}
     const t = setTimeout(() => {
       fetch('/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data }) }).catch(() => {});
@@ -121,7 +144,8 @@ export default function Home() {
       }
     });
     data.payments.forEach((p) => { if (p.date && p.date.slice(0, 7) === month) collected += p.amount; });
-    return { instDue, agencyDue, total: instDue + agencyDue, collected, overdue: overduePeople.size };
+    const expenses = (Array.isArray(data.expenses) ? data.expenses : []).filter((e) => e.date && e.date.slice(0, 7) === month).reduce((sum, e) => sum + Number(e.amount || 0), 0);
+    return { instDue, agencyDue, total: instDue + agencyDue, collected, expenses, net: collected - expenses, overdue: overduePeople.size };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data]);
 
@@ -241,8 +265,41 @@ export default function Home() {
 
   const tabs = [
     ['dashboard', 'Dashboard'], ['students', 'Students'], ['clients', 'Clients'],
+    ['enquiries', 'Enquiries'], ['expenses', 'Expenses'], ['attendance', 'Attendance'],
     ['invoices', 'Invoices'], ['payments', 'Payments'], ['settings', 'Settings'],
   ];
+
+  if (authed === null) {
+    return (
+      <main className="wrap" style={{ maxWidth: 420, margin: '12vh auto', textAlign: 'center' }}>
+        <img src="/logo.jpg" alt="WebXArtist logo" style={{ width: 72, height: 72, borderRadius: '50%', objectFit: 'cover' }} />
+        <h1 style={{ marginTop: 16 }}>WebXArtist</h1>
+        <p>Fees &amp; Invoice Manager</p>
+        <p>Loading...</p>
+      </main>
+    );
+  }
+  if (!authed) {
+    return (
+      <main className="wrap" style={{ maxWidth: 420, margin: '8vh auto' }}>
+        <div style={{ textAlign: 'center', marginBottom: 20 }}>
+          <img src="/logo.jpg" alt="WebXArtist logo" style={{ width: 72, height: 72, borderRadius: '50%', objectFit: 'cover' }} />
+          <h1 style={{ marginTop: 12 }}>WebXArtist</h1>
+          <p>Fees &amp; Invoice Manager</p>
+        </div>
+        <form onSubmit={doLogin} className="card" style={{ display: 'grid', gap: 14 }}>
+          <label>Username
+            <input value={loginForm.username} onChange={(e) => setLoginForm({ ...loginForm, username: e.target.value })} autoComplete="username" required style={{ width: '100%', minHeight: 48, fontSize: 16, marginTop: 6 }} />
+          </label>
+          <label>Password
+            <input type="password" value={loginForm.password} onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })} autoComplete="current-password" required style={{ width: '100%', minHeight: 48, fontSize: 16, marginTop: 6 }} />
+          </label>
+          {loginError && <p style={{ color: '#b00020', margin: 0 }}>{loginError}</p>}
+          <button className="btn navy" type="submit" disabled={loginBusy} style={{ minHeight: 50 }}>{loginBusy ? 'Logging in...' : 'Login'}</button>
+        </form>
+      </main>
+    );
+  }
 
   return (
     <div>
@@ -254,6 +311,7 @@ export default function Home() {
           {tabs.map(([k, label]) => (
             <button key={k} className={tab === k ? 'active' : ''} onClick={() => { setTab(k); setMenuOpen(false); setDoc(null); setProfileId(null); setSelectedCategory(null); setSelectedClientCategory(null); }}>{label}</button>
           ))}
+          <button onClick={doLogout}>Logout</button>
         </nav>
       </header>
 
@@ -279,6 +337,8 @@ export default function Home() {
               <div className="card"><div className="k">Institute Dues</div><div className="v">{inr(stats.instDue)}</div><div className="s">Student fees balance</div></div>
               <div className="card"><div className="k">Agency Dues</div><div className="v">{inr(stats.agencyDue)}</div><div className="s">Client invoice balance</div></div>
               <div className="card"><div className="k">Collected This Month</div><div className="v">{inr(stats.collected)}</div><div className="s">{stats.overdue} person(s) with pending payment</div></div>
+              <div className="card"><div className="k">Expenses This Month</div><div className="v">{inr(stats.expenses)}</div><div className="s">Institute + Agency + Other</div></div>
+              <div className="card"><div className="k">Collection - Expenses</div><div className={'v ' + (stats.net >= 0 ? 'green' : 'red')}>{inr(stats.net)}</div><div className="s">This month balance</div></div>
             </div>
             <div className="row no-print">
               <button className="btn" onClick={() => setModal({ type: 'person', kind: 'student' })}>+ Add Student</button>
@@ -320,6 +380,12 @@ export default function Home() {
                 })}</tbody></table></div>
             )}
           </>
+        ) : tab === 'enquiries' ? (
+          <Enquiries data={data} setData={setData} onAdd={() => setModal({ type: 'enquiry' })} />
+        ) : tab === 'expenses' ? (
+          <Expenses data={data} setData={setData} onAdd={() => setModal({ type: 'expense' })} />
+        ) : tab === 'attendance' ? (
+          <Attendance data={data} setData={setData} />
         ) : (
           <Settings data={data} setData={setData} />
         )}
@@ -367,6 +433,14 @@ export default function Home() {
               });
               setModal(null); if (!profileId) setTab('invoices');
             }} />}
+            {modal.type === 'enquiry' && <EnquiryForm close={() => setModal(null)} save={(enq) => {
+              setData((d) => ({ ...d, enquiries: [...(Array.isArray(d.enquiries) ? d.enquiries : []), { ...enq, id: Date.now() }] }));
+              setModal(null);
+            }} />}
+            {modal.type === 'expense' && <ExpenseForm close={() => setModal(null)} save={(exp) => {
+              setData((d) => ({ ...d, expenses: [...(Array.isArray(d.expenses) ? d.expenses : []), { ...exp, id: Date.now() }] }));
+              setModal(null);
+            }} />}
             {modal.type === 'payment' && <PaymentForm inv={modal.inv} person={person(modal.inv.personId)} balance={modal.inv.amount - paidOf(modal.inv.id)} close={() => setModal(null)} save={(amt, method) => {
               setData((d) => ({
                 ...d,
@@ -379,6 +453,202 @@ export default function Home() {
         </div>
       )}
     </div>
+  );
+}
+
+
+const ENQUIRY_STATUSES = ['New', 'Follow-up', 'Admission Done', 'Not Interested'];
+const EXPENSE_CATEGORIES = ['Institute', 'Agency', 'Other'];
+
+function Enquiries({ data, setData, onAdd }) {
+  const [filter, setFilter] = useState('All');
+  const list = [...(Array.isArray(data.enquiries) ? data.enquiries : [])]
+    .filter((e) => filter === 'All' || e.status === filter)
+    .sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.id - a.id);
+  const wa = (e) => {
+    const num = (e.phone || '').replace(/\D/g, '');
+    const msg = `Hello ${e.name},\nThis is WebXArtist Institute & Agency.\nYou enquired about ${e.course || 'our courses'}. Please let us know a good time to share the complete details. Thank you!`;
+    return `https://wa.me/${num ? (num.length === 10 ? '91' + num : num) : ''}?text=${encodeURIComponent(msg)}`;
+  };
+  return (
+    <>
+      <div className="row between">
+        <h2 style={{ margin: 0 }}>Enquiries</h2>
+        <button className="btn" onClick={onAdd}>+ Add Enquiry</button>
+      </div>
+      <div className="filter-row">
+        {['All', ...ENQUIRY_STATUSES].map((s) => (
+          <button key={s} type="button" className={'filter-btn' + (filter === s ? ' active' : '')} onClick={() => setFilter(s)}>
+            {s} ({s === 'All' ? (data.enquiries || []).length : (data.enquiries || []).filter((e) => e.status === s).length})
+          </button>
+        ))}
+      </div>
+      <div style={{ height: 16 }} />
+      {list.length === 0 ? <p style={{ color: '#64748b' }}>No enquiries yet. Add the first enquiry.</p> : (
+        <div className="table-wrap"><table className="table">
+          <thead><tr><th>Name</th><th>Course Interested</th><th>Date</th><th>Status</th><th>Note</th><th>Actions</th></tr></thead>
+          <tbody>{list.map((e) => (
+            <tr key={e.id}>
+              <td data-label="Name"><span><b>{e.name}</b>{e.phone && <span className="sub" style={{ display: 'block' }}>{e.phone}</span>}</span></td>
+              <td data-label="Course">{e.course || '-'}</td>
+              <td data-label="Date">{fmtDate(e.date)}</td>
+              <td data-label="Status">
+                <select aria-label={`Status for ${e.name}`} value={e.status} style={{ minHeight: 44, width: 'auto', maxWidth: '100%' }}
+                  onChange={(ev) => setData((d) => ({ ...d, enquiries: (d.enquiries || []).map((x) => x.id === e.id ? { ...x, status: ev.target.value } : x) }))}>
+                  {ENQUIRY_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+                </select>
+              </td>
+              <td data-label="Note">{e.note || '-'}</td>
+              <td data-label="Actions" className="cell-actions"><div className="actions">
+                {e.phone && <a className="btn small navy" href={wa(e)} target="_blank" rel="noreferrer">WhatsApp</a>}
+                <button className="btn small ghost" onClick={() => { if (window.confirm(`Delete enquiry of ${e.name}?`)) setData((d) => ({ ...d, enquiries: (d.enquiries || []).filter((x) => x.id !== e.id) })); }}>Delete</button>
+              </div></td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+    </>
+  );
+}
+
+function EnquiryForm({ save, close }) {
+  const [f, setF] = useState({ name: '', phone: '', course: '', date: todayISO(), status: 'New', note: '' });
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); if (f.name.trim()) save({ ...f, name: f.name.trim() }); }}>
+      <h3>Add Enquiry</h3>
+      <label>Full Name *</label><input required autoFocus value={f.name} onChange={set('name')} placeholder="Student / parent name" />
+      <label>WhatsApp Number</label><input type="tel" inputMode="tel" autoComplete="tel" value={f.phone} onChange={set('phone')} placeholder="10-digit mobile number" />
+      <label>Course Interested</label><input value={f.course} onChange={set('course')} placeholder="e.g. 360 Digital Marketing" />
+      <div className="grid2">
+        <div><label>Date</label><input type="date" required value={f.date} onChange={set('date')} /></div>
+        <div><label>Status</label><select value={f.status} onChange={set('status')}>{ENQUIRY_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}</select></div>
+      </div>
+      <label>Note</label><textarea rows="3" value={f.note} onChange={set('note')} placeholder="Anything to remember for follow-up" />
+      <div className="form-actions">
+        <button className="btn" type="submit">Save Enquiry</button>
+        <button className="btn ghost" type="button" onClick={close}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function Expenses({ data, setData, onAdd }) {
+  const month = todayISO().slice(0, 7);
+  const all = [...(Array.isArray(data.expenses) ? data.expenses : [])].sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.id - a.id);
+  const monthList = all.filter((e) => e.date && e.date.slice(0, 7) === month);
+  const monthTotal = monthList.reduce((s, e) => s + Number(e.amount || 0), 0);
+  const collected = data.payments.filter((p) => p.date && p.date.slice(0, 7) === month).reduce((s, p) => s + p.amount, 0);
+  return (
+    <>
+      <div className="row between">
+        <h2 style={{ margin: 0 }}>Expenses</h2>
+        <button className="btn" onClick={onAdd}>+ Add Expense</button>
+      </div>
+      <div className="cards grid gap-4">
+        <div className="card"><div className="k">Expenses This Month</div><div className="v">{inr(monthTotal)}</div><div className="s">{monthList.length} expense(s)</div></div>
+        {EXPENSE_CATEGORIES.map((c) => (
+          <div className="card" key={c}><div className="k">{c} This Month</div><div className="v">{inr(monthList.filter((e) => e.category === c).reduce((s, e) => s + Number(e.amount || 0), 0))}</div><div className="s">{c} expenses</div></div>
+        ))}
+        <div className="card"><div className="k">Collection - Expenses</div><div className={'v ' + (collected - monthTotal >= 0 ? 'green' : 'red')}>{inr(collected - monthTotal)}</div><div className="s">Collected {inr(collected)} this month</div></div>
+      </div>
+      {all.length === 0 ? <p style={{ color: '#64748b' }}>No expenses yet. Add the first expense.</p> : (
+        <div className="table-wrap"><table className="table">
+          <thead><tr><th>Title</th><th>Category</th><th>Amount</th><th>Date</th><th>Actions</th></tr></thead>
+          <tbody>{all.map((e) => (
+            <tr key={e.id}>
+              <td data-label="Title"><b>{e.title}</b></td>
+              <td data-label="Category"><span className="tag">{e.category}</span></td>
+              <td data-label="Amount"><b>{inr(e.amount)}</b></td>
+              <td data-label="Date">{fmtDate(e.date)}</td>
+              <td data-label="Actions" className="cell-actions"><div className="actions">
+                <button className="btn small ghost" onClick={() => { if (window.confirm(`Delete expense "${e.title}"?`)) setData((d) => ({ ...d, expenses: (d.expenses || []).filter((x) => x.id !== e.id) })); }}>Delete</button>
+              </div></td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+    </>
+  );
+}
+
+function ExpenseForm({ save, close }) {
+  const [f, setF] = useState({ title: '', amount: '', date: todayISO(), category: 'Institute' });
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); if (f.title.trim() && Number(f.amount) > 0) save({ ...f, title: f.title.trim(), amount: Number(f.amount) }); }}>
+      <h3>Add Expense</h3>
+      <label>Title *</label><input required autoFocus value={f.title} onChange={set('title')} placeholder="e.g. Shop rent, Ads, Stationery" />
+      <div className="grid2">
+        <div><label>Amount (Rs.) *</label><input required type="number" inputMode="numeric" min="1" value={f.amount} onChange={set('amount')} /></div>
+        <div><label>Date</label><input type="date" required value={f.date} onChange={set('date')} /></div>
+      </div>
+      <label>Category</label>
+      <select value={f.category} onChange={set('category')}>{EXPENSE_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}</select>
+      <div className="form-actions">
+        <button className="btn" type="submit">Save Expense</button>
+        <button className="btn ghost" type="button" onClick={close}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function Attendance({ data, setData }) {
+  const [date, setDate] = useState(todayISO());
+  const students = data.people.filter((p) => p.kind !== 'client' && studentStatus(p) === 'Active')
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const day = (Array.isArray(data.attendance) ? data.attendance : []).find((a) => a.date === date);
+  const records = (day && day.records) || {};
+  const present = students.filter((p) => records[p.id] === 'P').length;
+  const absent = students.filter((p) => records[p.id] === 'A').length;
+  const setRecord = (personId, value) => setData((d) => {
+    const all = Array.isArray(d.attendance) ? d.attendance : [];
+    const existing = all.find((a) => a.date === date);
+    const nextRecords = { ...((existing && existing.records) || {}), [personId]: value };
+    return { ...d, attendance: existing ? all.map((a) => a.date === date ? { ...a, records: nextRecords } : a) : [...all, { date, records: nextRecords }] };
+  });
+  const markAll = (value) => setData((d) => {
+    const all = Array.isArray(d.attendance) ? d.attendance : [];
+    const nextRecords = {};
+    students.forEach((p) => { nextRecords[p.id] = value; });
+    return { ...d, attendance: all.some((a) => a.date === date) ? all.map((a) => a.date === date ? { ...a, records: nextRecords } : a) : [...all, { date, records: nextRecords }] };
+  });
+  return (
+    <>
+      <div className="row between">
+        <h2 style={{ margin: 0 }}>Attendance</h2>
+        <div className="row">
+          <button className="btn small ghost" onClick={() => markAll('P')}>Mark All Present</button>
+          <button className="btn small ghost" onClick={() => markAll('A')}>Mark All Absent</button>
+        </div>
+      </div>
+      <div className="cards grid gap-4">
+        <div className="card"><label style={{ marginTop: 0 }}>Date</label><input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></div>
+        <div className="card"><div className="k">Present</div><div className="v green">{present}</div><div className="s">of {students.length} active students</div></div>
+        <div className="card"><div className="k">Absent</div><div className="v red">{absent}</div><div className="s">{fmtDate(date)}</div></div>
+        <div className="card"><div className="k">Not Marked</div><div className="v">{students.length - present - absent}</div><div className="s">Tap Present or Absent to save</div></div>
+      </div>
+      {students.length === 0 ? <p style={{ color: '#64748b' }}>No active students yet.</p> : (
+        <div className="attendance-list">
+          {students.map((p) => (
+            <div className="attendance-row" key={p.id}>
+              <div className="profile-head">
+                <div className="avatar">{initials(p.name)}</div>
+                <div className="profile-title">
+                  <h3>{p.name}</h3>
+                  <div className="sub">{inferCategory(p)}{p.course ? ' · ' + p.course : ''}{p.batch ? ' · ' + p.batch : ''}</div>
+                </div>
+              </div>
+              <div className="attendance-toggle" role="group" aria-label={`Attendance for ${p.name}`}>
+                <button type="button" className={'att-btn present' + (records[p.id] === 'P' ? ' active' : '')} aria-pressed={records[p.id] === 'P'} onClick={() => setRecord(p.id, 'P')}>Present</button>
+                <button type="button" className={'att-btn absent' + (records[p.id] === 'A' ? ' active' : '')} aria-pressed={records[p.id] === 'A'} onClick={() => setRecord(p.id, 'A')}>Absent</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="note">Attendance saves automatically for the selected date when you tap Present or Absent.</div>
+    </>
   );
 }
 

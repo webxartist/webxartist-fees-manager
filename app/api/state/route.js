@@ -1,12 +1,16 @@
 import { NextResponse } from 'next/server';
 import { getDb, hasMongo } from '../../../lib/mongodb';
 import { SEED } from '../../../lib/seed';
+import { isAuthed } from '../../../lib/auth';
+
+const unauthorized = () => NextResponse.json({ ok: false, error: 'Login required.' }, { status: 401 });
 
 export const dynamic = 'force-dynamic';
 
 // GET /api/state -> whole ledger. Without MONGODB_URI, returns seed sample
 // so the app works before MongoDB Atlas is set up.
 export async function GET() {
+  if (!isAuthed()) return unauthorized();
   if (!hasMongo()) {
     return NextResponse.json({ mode: 'sample', data: SEED });
   }
@@ -25,6 +29,7 @@ export async function GET() {
 
 // POST /api/state { data } -> save whole ledger to MongoDB.
 export async function POST(req) {
+  if (!isAuthed()) return unauthorized();
   const body = await req.json().catch(() => null);
   if (!body || !body.data) return NextResponse.json({ ok: false, error: 'Missing data' }, { status: 400 });
   if (!hasMongo()) {

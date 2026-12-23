@@ -298,3 +298,13 @@ footer img{width:44px;height:44px;border-radius:50%;object-fit:cover;margin:0 au
 .pill.active-status{background:#e3f6ec;color:var(--green)}
 .pill.completed{background:#e8effa;color:var(--navy)}
 @media(max-width:520px){.category-card{padding:16px}.filter-btn{flex:1 1 auto}}
+
+/* ---------- Attendance ---------- */
+.attendance-list{display:grid;gap:12px}
+.attendance-row{background:#fff;border:1px solid var(--line);border-radius:16px;padding:14px 16px;box-shadow:0 8px 24px rgba(6,24,58,.05);display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;min-width:0}
+.attendance-row .profile-head{flex:1 1 240px;min-width:0}
+.attendance-toggle{display:flex;gap:8px;flex:0 0 auto}
+.att-btn{min-height:48px;padding:10px 18px;border-radius:12px;border:1px solid var(--line);background:#fff;font-weight:700;font-size:15px;color:var(--muted)}
+.att-btn.present.active{background:#e3f6ec;color:var(--green);border-color:#9fd8ba}
+.att-btn.absent.active{background:#fde4e4;color:var(--red);border-color:#f3b3b3}
+@media(max-width:520px){.attendance-toggle{width:100%}.att-btn{flex:1 1 50%}}

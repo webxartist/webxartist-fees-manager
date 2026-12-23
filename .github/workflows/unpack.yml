@@ -1,0 +1,30 @@
+name: Unpack update
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack zip into root
+        run: |
+          set -e
+          unzip -l webxartist-fees-manager.zip
+          for d in app lib public; do
+            if unzip -l webxartist-fees-manager.zip | grep -q " $d/"; then rm -rf "$d"; fi
+          done
+          unzip -o webxartist-fees-manager.zip
+          if [ -d webxartist-fees-manager ] && [ -f webxartist-fees-manager/package.json ]; then
+            cp -a webxartist-fees-manager/. ./
+            rm -rf webxartist-fees-manager
+          fi
+          rm -f webxartist-fees-manager.zip
+          rm -f .github/workflows/unpack.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -m "Update fees app with category system"
+          git push

@@ -122,20 +122,43 @@ export default function Home() {
 
   function waLink(inv) {
     const p = person(inv.personId);
-    const bal = inv.amount - paidOf(inv.id);
-    const forWhat = p.course || inv.title;
+    const st = personStats(inv.personId);
+    const totalRemaining = Math.max(0, st.remaining);
+    const unpaid = st.invs.filter((i) => i.amount - paidOf(i.id) > 0);
+    const isClient = p.kind === 'client';
+    const monthlyBilling = !isClient || billingType(p) === 'Monthly';
+
+    // Remaining months: number of unpaid instalments if the fees were split
+    // into instalments, otherwise estimate from the admission/start date
+    // assuming a 6-month course, counted from this due date to course end.
+    let months = 1;
+    if (unpaid.length > 1) {
+      months = unpaid.length;
+    } else if (p.startDate && inv.due) {
+      const start = new Date(p.startDate + 'T00:00:00');
+      const end = new Date(start);
+      end.setMonth(end.getMonth() + 6);
+      const due = new Date(inv.due + 'T00:00:00');
+      months = Math.max(1, Math.round((end - due) / (30.44 * 24 * 60 * 60 * 1000)));
+    }
+    const monthlyAmount = Math.round(totalRemaining / months);
+
     const lines = [
-      `Hello *${p.name}*,`,
-      '*WebXArtist Institute & Agency*',
-      p.kind === 'client' ? 'Payment Reminder' : 'Fees Reminder',
-      '',
-      `*Amount:* ${inr(bal)}`,
-      `*For:* ${forWhat}`,
-      `*Due Date:* ${fmtDate(inv.due)}`,
-      `*Invoice:* ${inv.number}`,
+      `Hello ${p.name},`,
+      'This is WebXArtist Institute & Agency.',
     ];
-    if (data.settings.upiId) lines.push(`*Pay via UPI:* ${data.settings.upiId}`);
-    lines.push('', 'Please pay by the due date. Thank you!');
+    if (p.startDate) lines.push(`${isClient ? 'Start Date' : 'Admission Date'}: ${fmtDate(p.startDate)}`);
+    lines.push(`${isClient ? 'Service' : 'Course'}: ${p.course || inv.title}`);
+    if (isClient) lines.push(`Billing: ${billingType(p)}`);
+    if (monthlyBilling) {
+      lines.push(`Monthly Amount: ${inr(monthlyAmount)}`);
+      lines.push(`Remaining: ${months} ${months === 1 ? 'month' : 'months'} (${inr(totalRemaining)})`);
+    } else {
+      lines.push(`Amount Due: ${inr(totalRemaining)}`);
+    }
+    lines.push(`Due Date: ${fmtDate(inv.due)}`);
+    if (data.settings.upiId) lines.push(`Pay via UPI: ${data.settings.upiId}`);
+    lines.push('Please pay by the due date. Thank you!');
     const msg = lines.join('\n');
     const num = (p.phone || '').replace(/\D/g, '');
     return `https://wa.me/${num ? (num.length === 10 ? '91' + num : num) : ''}?text=${encodeURIComponent(msg)}`;

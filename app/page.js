@@ -10,6 +10,19 @@ const BUSINESS = {
 };
 
 
+const upiPayLink = (upiId, amount) => upiId
+  ? `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent('WebXArtist')}${amount > 0 ? '&am=' + Number(amount).toFixed(2) : ''}&cu=INR`
+  : '';
+const copyText = async (text) => {
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) {
+    const ta = document.createElement('textarea');
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (err) {}
+    document.body.removeChild(ta);
+    return ok;
+  }
+};
 const inr = (n) => 'Rs. ' + Number(n || 0).toLocaleString('en-IN');
 const fmtDate = (d) => (d ? new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }) : '-');
 const todayISO = () => new Date().toISOString().slice(0, 10);
@@ -72,6 +85,7 @@ export default function Home() {
   const [profileId, setProfileId] = useState(null);
   const [selectedCategory, setSelectedCategory] = useState(null);
   const [selectedClientCategory, setSelectedClientCategory] = useState(null);
+  const [certPreset, setCertPreset] = useState(null);
 
   const [mode, setMode] = useState('sample');
   const [authed, setAuthed] = useState(null); // null = checking, false = login screen, true = app
@@ -79,11 +93,12 @@ export default function Home() {
   const [loginError, setLoginError] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
   const loaded = useRef(false);
+  const knownEnquiryIds = useRef([]);
   const loadState = () => fetch('/api/state').then((r) => {
     if (r.status === 401) { setAuthed(false); return null; }
     return r.json();
   }).then((j) => {
-    if (j && j.data) { setData({ ...j.data, enquiries: Array.isArray(j.data.enquiries) ? j.data.enquiries : [], expenses: Array.isArray(j.data.expenses) ? j.data.expenses : [], attendance: Array.isArray(j.data.attendance) ? j.data.attendance : [] }); setMode(j.mode || 'sample'); setAuthed(true); }
+    if (j && j.data) { knownEnquiryIds.current = (Array.isArray(j.data.enquiries) ? j.data.enquiries : []).map((e) => e.id); setData({ ...j.data, enquiries: Array.isArray(j.data.enquiries) ? j.data.enquiries : [], expenses: Array.isArray(j.data.expenses) ? j.data.expenses : [], attendance: Array.isArray(j.data.attendance) ? j.data.attendance : [], certificates: Array.isArray(j.data.certificates) ? j.data.certificates : [], projects: Array.isArray(j.data.projects) ? j.data.projects : [], quotations: Array.isArray(j.data.quotations) ? j.data.quotations : [], reports: Array.isArray(j.data.reports) ? j.data.reports : [] }); setMode(j.mode || 'sample'); setAuthed(true); }
     loaded.current = true;
   }).catch(() => { loaded.current = true; });
   useEffect(() => { loadState(); }, []);
@@ -109,7 +124,9 @@ export default function Home() {
     if (!loaded.current || !authed) return;
     try { localStorage.setItem('webxartist-fees-v1', JSON.stringify(data)); } catch (e) {}
     const t = setTimeout(() => {
-      fetch('/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data }) }).catch(() => {});
+      fetch('/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data, knownEnquiryIds: knownEnquiryIds.current }) })
+        .then((r) => { if (r.ok) knownEnquiryIds.current = (Array.isArray(data.enquiries) ? data.enquiries : []).map((e) => e.id); })
+        .catch(() => {});
     }, 600);
     return () => clearTimeout(t);
   }, [data]);
@@ -259,11 +276,28 @@ export default function Home() {
       }
       lines.push(`Due Date: ${fmtDate(overdue.length > 0 ? overdue[0].due : next.due)}`);
     }
-    if (data.settings.upiId) lines.push(`Pay via UPI: ${data.settings.upiId}`);
+    if (data.settings.upiId) {
+      lines.push(`Pay via UPI: ${data.settings.upiId}`);
+      lines.push(`UPI Payment Link: ${upiPayLink(data.settings.upiId, overdueAmount > 0 ? overdueAmount : (next.amount - paidOf(next.id)))}`);
+    }
     lines.push(overdue.length > 0 ? 'Please clear the pending payment at the earliest. Thank you!' : 'Please pay by the due date. Thank you!');
     const msg = lines.join('\n');
     const num = (p.phone || '').replace(/\D/g, '');
     return `https://wa.me/${num ? (num.length === 10 ? '91' + num : num) : ''}?text=${encodeURIComponent(msg)}`;
+  }
+
+  function askForReview(p) {
+    const link = (data.settings && data.settings.googleReviewLink || '').trim();
+    if (!link) {
+      window.alert('Google Review Link is not added yet. Please add it in Settings first, then use Ask for Review.');
+      setProfileId(null); setTab('settings');
+      return;
+    }
+    const num = (p.phone || '').replace(/\D/g, '');
+    const msg = p.kind === 'client'
+      ? `Hello ${p.name},\nThank you for choosing WebXArtist. We hope you are happy with our work.\nPlease take a minute to share your experience with a Google review:\n${link}\nYour review helps us grow. Thank you!`
+      : `Hello ${p.name},\nThank you for learning with WebXArtist Institute. We hope you had a great experience.\nPlease take a minute to share your experience with a Google review:\n${link}\nYour review helps other students find us. Thank you!`;
+    window.open(`https://wa.me/${num ? (num.length === 10 ? '91' + num : num) : ''}?text=${encodeURIComponent(msg)}`, '_blank');
   }
 
   function exportCSV() {
@@ -282,8 +316,8 @@ export default function Home() {
   const isAgency = section === 'agency';
   const sectionKind = isAgency ? 'client' : 'student';
   const tabs = !section ? [] : isAgency
-    ? [['dashboard', 'Dashboard'], ['clients', 'Clients'], ['expenses', 'Expenses'], ['invoices', 'Invoices'], ['payments', 'Payments'], ['settings', 'Settings']]
-    : [['dashboard', 'Dashboard'], ['students', 'Students'], ['enquiries', 'Enquiries'], ['expenses', 'Expenses'], ['attendance', 'Attendance'], ['invoices', 'Invoices'], ['payments', 'Payments'], ['settings', 'Settings']];
+    ? [['dashboard', 'Dashboard'], ['clients', 'Clients'], ['projects', 'Projects'], ['quotations', 'Quotations'], ['reports', 'Reports'], ['expenses', 'Expenses'], ['invoices', 'Invoices'], ['payments', 'Payments'], ['settings', 'Settings']]
+    : [['dashboard', 'Dashboard'], ['students', 'Students'], ['enquiries', 'Enquiries'], ['expenses', 'Expenses'], ['attendance', 'Attendance'], ['certificates', 'Certificates'], ['invoices', 'Invoices'], ['payments', 'Payments'], ['settings', 'Settings']];
   const inSection = (pid) => (person(pid).kind === 'client') === isAgency;
   const sectionCollectNow = collectNow.filter((row) => inSection(row.personId));
   const sectionInvoices = data.invoices.filter((inv) => inSection(inv.personId));
@@ -367,6 +401,12 @@ export default function Home() {
             </div>
             <div className="note"><b>Database:</b> {mode === 'mongodb' ? 'Connected to MongoDB Atlas (free tier) — data is saved in the cloud.' : 'Sample mode — connect free MongoDB Atlas (set MONGODB_URI) to save data in the cloud on every device.'}</div>
           </>
+        ) : doc && doc.type === 'certificate' ? (
+          <CertificateDocument cert={doc.cert} back={() => setDoc(null)} />
+        ) : doc && doc.type === 'quotation' ? (
+          <QuotationDocument quote={doc.quote} back={() => setDoc(null)} />
+        ) : doc && doc.type === 'report' ? (
+          <ReportDocument report={doc.report} back={() => setDoc(null)} />
         ) : doc ? (
           <Document doc={doc} data={data} person={person} paidOf={paidOf} statusOf={statusOf} back={() => setDoc(null)} />
         ) : profileId && person(profileId).id ? (
@@ -377,6 +417,9 @@ export default function Home() {
             onDoc={(inv) => setDoc({ type: 'invoice', inv })}
             onReceipt={(pay, inv) => setDoc({ type: 'receipt', pay, inv })}
             onEdit={() => setModal({ type: 'editPerson', personId: profileId })}
+            onCertificate={() => { setCertPreset(person(profileId)); setProfileId(null); setTab('certificates'); }}
+            upiId={data.settings.upiId || ''}
+            onAskReview={() => askForReview(person(profileId))}
             onToggleStatus={() => setData((d) => ({ ...d, people: d.people.map((x) => x.id === profileId ? { ...x, category: x.kind === 'client' ? inferClientCategory(x) : inferCategory(x), status: studentStatus(x) === 'Completed' ? 'Active' : 'Completed' } : x) }))} />
         ) : tab === 'dashboard' ? (
           <>
@@ -384,6 +427,8 @@ export default function Home() {
               <h1>WebXArtist {isAgency ? 'Agency' : 'Institute'}</h1>
               <p>{isAgency ? 'Clients, monthly and one-time payments, invoices and reminders.' : 'Student fees, attendance, admission enquiries, receipts and reminders.'}</p>
             </section>
+            <TodaySummary isAgency={isAgency} collectNow={sectionCollectNow} data={data}
+              onOpen={(t) => { setTab(t); setProfileId(null); setDoc(null); }} />
             <div className="cards grid gap-4">
               <div className="card"><div className="k">{isAgency ? 'Agency Dues' : 'Institute Fees Due'}</div><div className="v">{inr(isAgency ? stats.agencyDue : stats.instDue)}</div><div className="s">{isAgency ? 'Client invoice balance' : 'Student fees balance'}</div></div>
               <div className="card"><div className="k">{isAgency ? 'Clients' : 'Students'}</div><div className="v">{isAgency ? clientsCount : studentsCount}</div><div className="s">{isAgency ? monthlyClients + ' monthly · ' + (clientsCount - monthlyClients) + ' one-time' : data.people.filter((x) => x.kind !== 'client' && studentStatus(x) === 'Active').length + ' active'}</div></div>
@@ -434,7 +479,25 @@ export default function Home() {
             )}
           </>
         ) : tab === 'enquiries' ? (
-          <Enquiries data={data} setData={setData} onAdd={() => setModal({ type: 'enquiry' })} />
+          <Enquiries data={data} setData={setData} onAdd={() => setModal({ type: 'enquiry' })}
+            onConvert={(e) => setModal({
+              type: 'person', kind: 'student', enquiryId: e.id,
+              preset: {
+                name: e.name || '', phone: e.phone || '',
+                category: e.category || (categoriesOf(data).includes(inferCategory({ kind: 'student', course: e.course })) ? inferCategory({ kind: 'student', course: e.course }) : ''),
+                course: e.courseName || e.course || '',
+                batch: e.batch || '', address: e.address || '',
+              },
+            })} />
+        ) : tab === 'projects' ? (
+          <Projects data={data} setData={setData} />
+        ) : tab === 'quotations' ? (
+          <Quotations data={data} setData={setData} onPrint={(quote) => setDoc({ type: 'quotation', quote })} />
+        ) : tab === 'reports' ? (
+          <Reports data={data} setData={setData} onPrint={(report) => setDoc({ type: 'report', report })} />
+        ) : tab === 'certificates' ? (
+          <Certificates data={data} setData={setData} preset={certPreset} clearPreset={() => setCertPreset(null)}
+            onPrint={(cert) => setDoc({ type: 'certificate', cert })} />
         ) : tab === 'expenses' ? (
           <Expenses data={data} setData={setData} scope={isAgency ? 'Agency' : 'Institute'} onAdd={() => setModal({ type: 'expense' })} />
         ) : tab === 'attendance' ? (
@@ -463,14 +526,22 @@ export default function Home() {
               }
               setModal(null);
             }} />}
-            {modal.type === 'person' && <PersonForm kind={modal.kind} categories={modal.kind === 'client' ? clientCategoriesOf(data) : categoriesOf(data)} presetCategory={modal.category || (modal.kind === 'client' ? selectedClientCategory : selectedCategory)} close={() => setModal(null)} save={(p) => {
-              setData((d) => ({ ...d, people: [...d.people, { ...p, id: d.counters.person }], counters: { ...d.counters, person: d.counters.person + 1 } }));
+            {modal.type === 'person' && <PersonForm kind={modal.kind} preset={modal.preset} categories={modal.kind === 'client' ? clientCategoriesOf(data) : categoriesOf(data)} presetCategory={modal.category || (modal.kind === 'client' ? selectedClientCategory : selectedCategory)} close={() => setModal(null)} save={(p) => {
+              setData((d) => ({
+                ...d,
+                people: [...d.people, { ...p, id: d.counters.person }],
+                counters: { ...d.counters, person: d.counters.person + 1 },
+                // Converting an enquiry to a student marks that enquiry done.
+                enquiries: modal.enquiryId
+                  ? (Array.isArray(d.enquiries) ? d.enquiries : []).map((x) => x.id === modal.enquiryId ? { ...x, status: 'Admission Done' } : x)
+                  : d.enquiries,
+              }));
               setModal(null);
             }} />}
             {modal.type === 'editPerson' && person(modal.personId).id && <PersonForm kind={person(modal.personId).kind === 'client' ? 'client' : 'student'} initial={person(modal.personId)} categories={person(modal.personId).kind === 'client' ? clientCategoriesOf(data) : categoriesOf(data)} close={() => setModal(null)} save={(edited) => {
               // Update ONLY profile fields. Invoices, payments, amounts and
               // dates are never touched by an edit.
-              setData((d) => ({ ...d, people: d.people.map((x) => x.id === modal.personId ? { ...x, name: edited.name, phone: edited.phone, course: edited.course, category: edited.category, batch: edited.batch, address: edited.address, status: edited.status, ...(x.kind === 'client' ? { billingType: edited.billingType } : (edited.durationMonths ? { durationMonths: edited.durationMonths } : { durationMonths: undefined })) } : x) }));
+              setData((d) => ({ ...d, people: d.people.map((x) => x.id === modal.personId ? { ...x, name: edited.name, phone: edited.phone, studentId: edited.studentId, course: edited.course, category: edited.category, batch: edited.batch, address: edited.address, status: edited.status, ...(x.kind === 'client' ? { billingType: edited.billingType } : (edited.durationMonths ? { durationMonths: edited.durationMonths } : { durationMonths: undefined })) } : x) }));
               if (person(modal.personId).kind === 'client') setSelectedClientCategory(edited.category); else setSelectedCategory(edited.category);
               setModal(null);
             }} />}
@@ -520,70 +591,124 @@ export default function Home() {
 const ENQUIRY_STATUSES = ['New', 'Follow-up', 'Admission Done', 'Not Interested'];
 const EXPENSE_CATEGORIES = ['Institute', 'Agency', 'Other'];
 
-function Enquiries({ data, setData, onAdd }) {
+const ADMISSION_FORM_LINK = 'https://fees.webxartist.com/admission';
+
+function Enquiries({ data, setData, onAdd, onConvert }) {
   const [filter, setFilter] = useState('All');
-  const list = [...(Array.isArray(data.enquiries) ? data.enquiries : [])]
-    .filter((e) => filter === 'All' || e.status === filter)
-    .sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.id - a.id);
+  const [copied, setCopied] = useState(false);
+  const today = todayISO();
+  const copyAdmissionLink = async () => {
+    await copyText(ADMISSION_FORM_LINK);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2500);
+  };
+  const shareAdmissionLink = 'https://wa.me/?text=' + encodeURIComponent(
+    `Hello, this is WebXArtist Institute, Mumbra.\nFor admission enquiry, please fill this short online form:\n${ADMISSION_FORM_LINK}\nOur team will contact you on WhatsApp with complete course, batch and fees details. Thank you!`
+  );
+  const all = Array.isArray(data.enquiries) ? data.enquiries : [];
+  const active = (e) => e.status !== 'Admission Done' && e.status !== 'Not Interested';
+  const update = (id, patch) => setData((d) => ({
+    ...d, enquiries: (d.enquiries || []).map((x) => x.id === id ? { ...x, ...patch } : x),
+  }));
   const wa = (e) => {
     const num = (e.phone || '').replace(/\D/g, '');
-    const msg = `Hello ${e.name},\nThis is WebXArtist Institute & Agency.\nYou enquired about ${e.course || 'our courses'}. Please let us know a good time to share the complete details. Thank you!`;
+    const msg = `Hello ${e.name},\nThis is WebXArtist Institute, Mumbra.\nYou enquired about ${e.course || 'our courses'}. Seats are limited in the upcoming batch.\nPlease let us know a good time today to share complete course, batch and fees details. Thank you!`;
     return `https://wa.me/${num ? (num.length === 10 ? '91' + num : num) : ''}?text=${encodeURIComponent(msg)}`;
   };
+  const byFollowUp = (a, b) => (a.followUpDate || '9999').localeCompare(b.followUpDate || '9999') || b.id - a.id;
+  const groups = [
+    ['🔴 Follow-up Overdue', all.filter((e) => active(e) && e.followUpDate && e.followUpDate < today).sort(byFollowUp)],
+    ['🟠 Follow-up Today', all.filter((e) => active(e) && e.followUpDate === today).sort(byFollowUp)],
+    ['🟢 Upcoming Follow-ups', all.filter((e) => active(e) && e.followUpDate && e.followUpDate > today).sort(byFollowUp)],
+    ['No Follow-up Date Set', all.filter((e) => active(e) && !e.followUpDate).sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.id - a.id)],
+    ['Closed (Admission Done / Not Interested)', all.filter((e) => !active(e)).sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.id - a.id)],
+  ];
+  const filtered = [...all]
+    .filter((e) => filter === 'All' || e.status === filter)
+    .sort(byFollowUp);
+
+  const table = (list) => (
+    <div className="table-wrap"><table className="table">
+      <thead><tr><th>Name</th><th>Course Interested</th><th>Enquiry Date</th><th>Status</th><th>Follow-up</th><th>Note</th><th>Actions</th></tr></thead>
+      <tbody>{list.map((e) => (
+        <tr key={e.id}>
+          <td data-label="Name"><span><b>{e.name}</b>{e.phone && <span className="sub" style={{ display: 'block' }}>{e.phone}</span>}{e.source && <span className="pill unpaid" style={{ marginTop: 6 }}>{e.source}</span>}</span></td>
+          <td data-label="Course">{e.course || '-'}</td>
+          <td data-label="Enquiry Date">{fmtDate(e.date)}</td>
+          <td data-label="Status">
+            <select aria-label={`Status for ${e.name}`} value={e.status} style={{ minHeight: 44, width: 'auto', maxWidth: '100%' }}
+              onChange={(ev) => update(e.id, { status: ev.target.value })}>
+              {ENQUIRY_STATUSES.map((st) => <option key={st} value={st}>{st}</option>)}
+            </select>
+          </td>
+          <td data-label="Follow-up">
+            <input type="date" aria-label={`Next follow-up date for ${e.name}`} value={e.followUpDate || ''}
+              style={{ minHeight: 44, width: 'auto', maxWidth: '100%' }}
+              onChange={(ev) => update(e.id, { followUpDate: ev.target.value })} />
+            {e.lastContacted && <span className="sub" style={{ display: 'block', marginTop: 4 }}>Last contacted: {fmtDate(e.lastContacted)}</span>}
+          </td>
+          <td data-label="Note" style={{ whiteSpace: 'pre-line' }}>{e.note || '-'}</td>
+          <td data-label="Actions" className="cell-actions"><div className="actions">
+            {e.phone && <a className="btn small navy" href={wa(e)} target="_blank" rel="noreferrer">WhatsApp Follow-up</a>}
+            {active(e) && <button className="btn small ghost" onClick={() => update(e.id, { lastContacted: today, followUpDate: '', status: e.status === 'New' ? 'Follow-up' : e.status })}>Mark Contacted</button>}
+            {onConvert && e.status !== 'Admission Done' && <button className="btn small" onClick={() => onConvert(e)}>Convert to Student</button>}
+            <button className="btn small ghost" onClick={() => { if (window.confirm(`Delete enquiry of ${e.name}?`)) setData((d) => ({ ...d, enquiries: (d.enquiries || []).filter((x) => x.id !== e.id) })); }}>Delete</button>
+          </div></td>
+        </tr>
+      ))}</tbody>
+    </table></div>
+  );
+
   return (
     <>
       <div className="row between">
-        <h2 style={{ margin: 0 }}>Enquiries</h2>
-        <button className="btn" onClick={onAdd}>+ Add Enquiry</button>
+        <h2 style={{ margin: 0 }}>Enquiries &amp; Follow-ups</h2>
+        <div className="actions">
+          <button className="btn ghost" type="button" onClick={copyAdmissionLink}>
+            {copied ? 'Link Copied ✓' : 'Copy Admission Form Link'}
+          </button>
+          <a className="btn navy" href={shareAdmissionLink} target="_blank" rel="noreferrer">Share on WhatsApp</a>
+          <button className="btn" onClick={onAdd}>+ Add Enquiry</button>
+        </div>
       </div>
+      <p className="sub" style={{ marginTop: 8 }}>
+        Online Admission Form: <b>{ADMISSION_FORM_LINK}</b> — students fill this link and their enquiry appears here automatically.
+        Set a follow-up date for every enquiry so no admission is missed.
+      </p>
       <div className="filter-row">
-        {['All', ...ENQUIRY_STATUSES].map((s) => (
-          <button key={s} type="button" className={'filter-btn' + (filter === s ? ' active' : '')} onClick={() => setFilter(s)}>
-            {s} ({s === 'All' ? (data.enquiries || []).length : (data.enquiries || []).filter((e) => e.status === s).length})
+        {['All', ...ENQUIRY_STATUSES].map((st) => (
+          <button key={st} type="button" className={'filter-btn' + (filter === st ? ' active' : '')} onClick={() => setFilter(st)}>
+            {st} ({st === 'All' ? all.length : all.filter((e) => e.status === st).length})
           </button>
         ))}
       </div>
-      <div style={{ height: 16 }} />
-      {list.length === 0 ? <p style={{ color: '#64748b' }}>No enquiries yet. Add the first enquiry.</p> : (
-        <div className="table-wrap"><table className="table">
-          <thead><tr><th>Name</th><th>Course Interested</th><th>Date</th><th>Status</th><th>Note</th><th>Actions</th></tr></thead>
-          <tbody>{list.map((e) => (
-            <tr key={e.id}>
-              <td data-label="Name"><span><b>{e.name}</b>{e.phone && <span className="sub" style={{ display: 'block' }}>{e.phone}</span>}</span></td>
-              <td data-label="Course">{e.course || '-'}</td>
-              <td data-label="Date">{fmtDate(e.date)}</td>
-              <td data-label="Status">
-                <select aria-label={`Status for ${e.name}`} value={e.status} style={{ minHeight: 44, width: 'auto', maxWidth: '100%' }}
-                  onChange={(ev) => setData((d) => ({ ...d, enquiries: (d.enquiries || []).map((x) => x.id === e.id ? { ...x, status: ev.target.value } : x) }))}>
-                  {ENQUIRY_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
-                </select>
-              </td>
-              <td data-label="Note">{e.note || '-'}</td>
-              <td data-label="Actions" className="cell-actions"><div className="actions">
-                {e.phone && <a className="btn small navy" href={wa(e)} target="_blank" rel="noreferrer">WhatsApp</a>}
-                <button className="btn small ghost" onClick={() => { if (window.confirm(`Delete enquiry of ${e.name}?`)) setData((d) => ({ ...d, enquiries: (d.enquiries || []).filter((x) => x.id !== e.id) })); }}>Delete</button>
-              </div></td>
-            </tr>
-          ))}</tbody>
-        </table></div>
-      )}
+      {all.length === 0 ? <p style={{ color: '#64748b', marginTop: 16 }}>No enquiries yet. Share the admission form link or add the first enquiry.</p>
+        : filter !== 'All' ? <div style={{ marginTop: 16 }}>{filtered.length ? table(filtered) : <p style={{ color: '#64748b' }}>No enquiries with status {filter}.</p>}</div>
+        : groups.filter(([, list]) => list.length > 0).map(([title, list]) => (
+          <div key={title}>
+            <h2>{title} ({list.length})</h2>
+            {table(list)}
+          </div>
+        ))}
     </>
   );
 }
 
 function EnquiryForm({ save, close }) {
-  const [f, setF] = useState({ name: '', phone: '', course: '', date: todayISO(), status: 'New', note: '' });
+  const [f, setF] = useState({ name: '', phone: '', course: '', date: todayISO(), status: 'New', note: '', followUpDate: todayISO() });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (f.name.trim()) save({ ...f, name: f.name.trim() }); }}>
       <h3>Add Enquiry</h3>
       <label>Full Name *</label><input required autoFocus value={f.name} onChange={set('name')} placeholder="Student / parent name" />
       <label>WhatsApp Number</label><input type="tel" inputMode="tel" autoComplete="tel" value={f.phone} onChange={set('phone')} placeholder="10-digit mobile number" />
+      {kind === 'student' && <><label>Student ID (for Student Portal login)</label><input value={f.studentId} onChange={set('studentId')} placeholder="e.g. RG015" /></>}
       <label>Course Interested</label><input value={f.course} onChange={set('course')} placeholder="e.g. 360 Digital Marketing" />
       <div className="grid2">
         <div><label>Date</label><input type="date" required value={f.date} onChange={set('date')} /></div>
         <div><label>Status</label><select value={f.status} onChange={set('status')}>{ENQUIRY_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}</select></div>
       </div>
+      <label>Next Follow-up Date</label><input type="date" value={f.followUpDate} onChange={set('followUpDate')} />
       <label>Note</label><textarea rows="3" value={f.note} onChange={set('note')} placeholder="Anything to remember for follow-up" />
       <div className="form-actions">
         <button className="btn" type="submit">Save Enquiry</button>
@@ -902,7 +1027,7 @@ function PeopleList({ kind, data, personStats, onAdd, onInvoice, onProfile, sele
   );
 }
 
-function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay, onDoc, onReceipt, onToggleStatus, onEdit }) {
+function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay, onDoc, onReceipt, onToggleStatus, onEdit, onCertificate, upiId, onAskReview }) {
   const isStudent = p.kind !== 'client';
   return (
     <>
@@ -910,6 +1035,9 @@ function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay
         <button className="btn ghost" onClick={back}>← Back to {isStudent ? 'Students' : 'Clients'}</button>
         <div className="actions">
           {<button className="btn ghost" onClick={onToggleStatus}>{studentStatus(p) === 'Completed' ? 'Mark Active Again' : 'Mark Completed'}</button>}
+          {isStudent && onCertificate && <button className="btn ghost" onClick={onCertificate}>🎓 Certificate</button>}
+          {onAskReview && p.phone && <button className="btn ghost" onClick={onAskReview}>⭐ Ask for Review</button>}
+          {upiId && st.remaining > 0 && <CopyUpiButton upiId={upiId} amount={st.remaining} />}
           <button className="btn navy" onClick={onEdit}>Edit Profile</button>
           <button className="btn" onClick={onInvoice}>+ New Invoice</button>
         </div>
@@ -920,7 +1048,7 @@ function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay
           <div className="k">{isStudent ? 'Institute Student' : 'Agency Client'}</div>
           <h1>{p.name}</h1>
           <p>{p.course || (isStudent ? 'Student' : 'Client')}{p.batch ? ' · ' + p.batch + ' batch' : ''}{isStudent && durationLabel(p) ? ' · ' + durationLabel(p) : ''}</p>
-          <p className="hero-sub">{[p.address, p.phone, p.startDate ? 'Started ' + fmtDate(p.startDate) : ''].filter(Boolean).join(' · ')}</p>
+          <p className="hero-sub">{[p.studentId ? 'Student ID: ' + p.studentId : '', p.address, p.phone, p.startDate ? 'Started ' + fmtDate(p.startDate) : ''].filter(Boolean).join(' · ')}</p>
           {<div className="tag-row hero-tags"><span className="tag light">{isStudent ? inferCategory(p) : inferClientCategory(p)}</span>{!isStudent && <span className="tag light">{billingType(p)}</span>}<span className={'pill ' + (studentStatus(p) === 'Completed' ? 'completed' : 'active-status')}>{studentStatus(p)}</span></div>}
         </div>
       </section>
@@ -996,19 +1124,29 @@ function CategoryForm({ save, close, kind }) {
   );
 }
 
-function PersonForm({ kind, save, close, categories = DEFAULT_CATEGORIES, presetCategory, initial }) {
+function PersonForm({ kind, save, close, categories = DEFAULT_CATEGORIES, presetCategory, initial, preset }) {
   const editing = Boolean(initial && initial.id);
   const initialCategory = editing ? (kind === 'client' ? inferClientCategory(initial) : inferCategory(initial)) : '';
-  const categoryOptions = initialCategory && !categories.some((c) => c.toLowerCase() === initialCategory.toLowerCase()) ? [initialCategory, ...categories] : categories;
+  const presetCat = !editing && preset && preset.category ? preset.category : '';
+  const extraCategory = initialCategory || presetCat;
+  const categoryOptions = extraCategory && !categories.some((c) => c.toLowerCase() === extraCategory.toLowerCase()) ? [extraCategory, ...categories] : categories;
   const [f, setF] = useState(editing ? {
-    kind, name: initial.name || '', phone: initial.phone || '', course: initial.course || '',
+    kind, name: initial.name || '', phone: initial.phone || '', studentId: initial.studentId || '', course: initial.course || '',
     durationMonths: durationMonths(initial) || '', batch: initial.batch || '', address: initial.address || '',
     startDate: initial.startDate || todayISO(), category: initialCategory || categories[0] || 'Web Development',
     status: studentStatus(initial), billingType: billingType(initial),
-  } : { kind, name: '', phone: '', course: '', durationMonths: '', batch: '', address: '', startDate: todayISO(), category: presetCategory || categories[0] || 'Web Development', status: 'Active', billingType: 'One-Time' });
+  } : {
+    kind,
+    name: (preset && preset.name) || '', phone: (preset && preset.phone) || '', studentId: '',
+    course: (preset && preset.course) || '', durationMonths: '',
+    batch: (preset && preset.batch) || '', address: (preset && preset.address) || '',
+    startDate: todayISO(),
+    category: presetCat || presetCategory || categories[0] || 'Web Development',
+    status: 'Active', billingType: 'One-Time',
+  });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   return (
-    <form onSubmit={(e) => { e.preventDefault(); if (!f.name.trim()) return; const payload = { ...f, name: f.name.trim(), phone: (f.phone || '').trim(), course: (f.course || '').trim(), batch: (f.batch || '').trim(), address: (f.address || '').trim() }; if (kind === 'student') { const n = Math.round(Number(f.durationMonths)); if (Number.isFinite(n) && n > 0) payload.durationMonths = n; else delete payload.durationMonths; } else { delete payload.durationMonths; } save(payload); }}>
+    <form onSubmit={(e) => { e.preventDefault(); if (!f.name.trim()) return; const payload = { ...f, name: f.name.trim(), phone: (f.phone || '').trim(), studentId: (f.studentId || '').trim(), course: (f.course || '').trim(), batch: (f.batch || '').trim(), address: (f.address || '').trim() }; if (kind === 'student') { const n = Math.round(Number(f.durationMonths)); if (Number.isFinite(n) && n > 0) payload.durationMonths = n; else delete payload.durationMonths; } else { delete payload.durationMonths; } save(payload); }}>
       <h3>{editing ? 'Edit' : 'Add'} {kind === 'student' ? 'Student' : 'Client'}{editing ? ' Profile' : ''}</h3>
       <label>Full Name *</label><input required value={f.name} onChange={set('name')} placeholder="e.g. Ameen Khan" />
       <label>WhatsApp Number</label><input type="tel" inputMode="tel" autoComplete="tel" value={f.phone} onChange={set('phone')} placeholder="10-digit mobile number" />
@@ -1073,6 +1211,7 @@ function PaymentForm({ inv, person, balance, save, close }) {
 
 function Settings({ data, setData }) {
   const [upi, setUpi] = useState(data.settings.upiId || '');
+  const [reviewLink, setReviewLink] = useState(data.settings.googleReviewLink || '');
   const [terms, setTerms] = useState(data.settings.terms || '');
   const [saved, setSaved] = useState(false);
   return (
@@ -1080,13 +1219,21 @@ function Settings({ data, setData }) {
       <h2>Settings</h2>
       <div className="card settings-card">
         <p><b>{BUSINESS.name}</b><br />{BUSINESS.address}<br />{BUSINESS.phone} · {BUSINESS.website}</p>
-        <label>UPI ID (shown on invoices &amp; WhatsApp reminders)</label>
+        <label>UPI ID (shown on invoices &amp; WhatsApp reminders, with UPI payment link)</label>
         <input value={upi} onChange={(e) => setUpi(e.target.value)} placeholder="yourname@upi" />
+        {!upi.trim() && <p className="sub" style={{ marginTop: 6 }}>UPI ID is empty right now. Add your UPI ID here and every invoice and WhatsApp reminder will automatically carry a tap-to-pay UPI link.</p>}
+        <label>Google Review Link (for Ask for Review button)</label>
+        <input value={reviewLink} onChange={(e) => setReviewLink(e.target.value)} placeholder="Paste your Google review link here" />
+        {!reviewLink.trim() && <p className="sub" style={{ marginTop: 6 }}>Add your Google Business Profile review link here. Then the Ask for Review button on any student/client profile sends a ready WhatsApp message with this link.</p>}
         <label>Payment Terms</label>
         <textarea rows="3" value={terms} onChange={(e) => setTerms(e.target.value)} />
         <div className="form-actions">
-          <button className="btn" onClick={() => { setData((d) => ({ ...d, settings: { upiId: upi.trim(), terms } })); setSaved(true); }}>Save Settings</button>
+          <button className="btn" onClick={() => { setData((d) => ({ ...d, settings: { ...d.settings, upiId: upi.trim(), googleReviewLink: reviewLink.trim(), terms } })); setSaved(true); }}>Save Settings</button>
           {saved && <span style={{ color: '#0a7d42', fontWeight: 700 }}>Saved ✓</span>}
+        </div>
+        <div className="note">
+          <b>Public links:</b> Online Admission Form — https://fees.webxartist.com/admission ·
+          Student Portal — https://fees.webxartist.com/student
         </div>
         <div className="note">Database: MongoDB Atlas free tier. Set MONGODB_URI in Vercel (Settings, Environment Variables) and redeploy. Until then the app runs in sample mode. Export CSV from the Dashboard regularly as backup.</div>
       </div>
@@ -1105,6 +1252,7 @@ function Document({ doc, data, person, paidOf, statusOf, back }) {
       <div className="row no-print" style={{ marginBottom: 16 }}>
         <button className="btn ghost" onClick={back}>← Back</button>
         <button className="btn navy" onClick={() => window.print()}>Print / Save PDF</button>
+        {data.settings.upiId && bal > 0 && <CopyUpiButton upiId={data.settings.upiId} amount={bal} />}
       </div>
       <div className="doc">
         <div className="doc-head">
@@ -1131,10 +1279,556 @@ function Document({ doc, data, person, paidOf, statusOf, back }) {
             <tr><td><b>Paid So Far</b></td><td>{inr(paid)}</td></tr>
             <tr><td><b>Balance Payable</b></td><td><b>{inr(bal)}</b></td></tr>
             {!isReceipt && <tr><td><b>Status</b></td><td><span className={'pill ' + statusOf(inv)}>{statusOf(inv)}</span></td></tr>}
-            {data.settings.upiId && bal > 0 && <tr><td><b>Pay via UPI</b></td><td>{data.settings.upiId}</td></tr>}
+            {data.settings.upiId && bal > 0 && <tr><td><b>Pay via UPI</b></td><td>{data.settings.upiId}<br /><a href={upiPayLink(data.settings.upiId, bal)} style={{ color: '#0b3d91', fontWeight: 700, textDecoration: 'underline' }}>Tap to pay {inr(bal)} via UPI</a></td></tr>}
           </tbody></table>
           <p style={{ marginTop: 18, color: '#64748b' }}>{data.settings.terms}</p>
           <p style={{ marginTop: 26 }}><b>{BUSINESS.name}</b><br /><span style={{ color: '#64748b' }}>Website by WebXArtist</span></p>
+        </div>
+      </div>
+    </>
+  );
+}
+
+// ---------- Certificate Generator (Institute) ----------
+function Certificates({ data, setData, preset, clearPreset, onPrint }) {
+  const students = data.people.filter((x) => x.kind !== 'client');
+  const issued = [...(Array.isArray(data.certificates) ? data.certificates : [])].sort((a, b) => b.id - a.id);
+  const nextNo = (data.counters && data.counters.certNo) || (issued.length + 1);
+  const fromStudent = (p) => p ? {
+    studentId: p.id, name: p.name || '',
+    course: p.course || inferCategory(p),
+    duration: durationMonths(p) ? durationMonths(p) + (durationMonths(p) === 1 ? ' Month' : ' Months') : '',
+    date: todayISO(),
+  } : { studentId: '', name: '', course: '', duration: '', date: todayISO() };
+  const [f, setF] = useState(() => fromStudent(preset));
+  useEffect(() => { if (preset) { setF(fromStudent(preset)); clearPreset(); } }, [preset]);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const pickStudent = (e) => {
+    const p = students.find((x) => x.id === Number(e.target.value));
+    setF(p ? fromStudent(p) : { ...fromStudent(null), date: f.date });
+  };
+  const generate = (e) => {
+    e.preventDefault();
+    if (!f.name.trim() || !f.course.trim()) return;
+    const cert = {
+      id: Date.now(),
+      number: 'WXA-CERT-' + String(nextNo).padStart(4, '0'),
+      studentId: f.studentId || null,
+      name: f.name.trim(), course: f.course.trim(),
+      duration: f.duration.trim(), date: f.date || todayISO(),
+    };
+    setData((d) => ({
+      ...d,
+      certificates: [...(Array.isArray(d.certificates) ? d.certificates : []), cert],
+      counters: { ...d.counters, certNo: ((d.counters && d.counters.certNo) || (issued.length + 1)) + 1 },
+    }));
+    onPrint(cert);
+  };
+  const preview = {
+    number: 'WXA-CERT-' + String(nextNo).padStart(4, '0'),
+    name: f.name.trim() || 'Student Name',
+    course: f.course.trim() || 'Course Name',
+    duration: f.duration.trim(), date: f.date || todayISO(),
+  };
+  return (
+    <>
+      <div className="row between">
+        <h2 style={{ margin: 0 }}>Certificate Generator</h2>
+      </div>
+      <p className="sub" style={{ marginTop: 8 }}>
+        Select a student or type details manually for a non-listed student. Generate creates the certificate,
+        saves it in the issued list below, and opens the print view for Print / Save PDF.
+      </p>
+      <form className="card" style={{ marginTop: 16 }} onSubmit={generate}>
+        <label>Select Student (or Manual Entry)</label>
+        <select value={f.studentId} onChange={pickStudent}>
+          <option value="">Manual entry (non-listed student)</option>
+          {students.map((p) => <option key={p.id} value={p.id}>{p.name}{p.course ? ' — ' + p.course : ''}</option>)}
+        </select>
+        <div className="grid2">
+          <div><label>Student Full Name *</label><input required value={f.name} onChange={set('name')} placeholder="e.g. Mohammad Ahmad" /></div>
+          <div><label>Course *</label><input required value={f.course} onChange={set('course')} placeholder="e.g. 360 Digital Marketing" /></div>
+          <div><label>Course Duration</label><input value={f.duration} onChange={set('duration')} placeholder="e.g. 6 Months" /></div>
+          <div><label>Completion Date *</label><input type="date" required value={f.date} onChange={set('date')} /></div>
+        </div>
+        <div className="form-actions">
+          <button className="btn navy" type="submit">Generate Certificate ({preview.number})</button>
+        </div>
+      </form>
+
+      <h2>Preview</h2>
+      <CertificateView cert={preview} />
+
+      <h2>Issued Certificates ({issued.length})</h2>
+      {issued.length === 0 ? <p style={{ color: '#64748b' }}>No certificates issued yet.</p> : (
+        <div className="table-wrap"><table className="table">
+          <thead><tr><th>Certificate ID</th><th>Student</th><th>Course</th><th>Duration</th><th>Date</th><th>Actions</th></tr></thead>
+          <tbody>{issued.map((c) => (
+            <tr key={c.id}>
+              <td data-label="Certificate ID"><b>{c.number}</b></td>
+              <td data-label="Student">{c.name}</td>
+              <td data-label="Course">{c.course}</td>
+              <td data-label="Duration">{c.duration || '-'}</td>
+              <td data-label="Date">{fmtDate(c.date)}</td>
+              <td data-label="Actions" className="cell-actions"><div className="actions">
+                <button className="btn small navy" onClick={() => onPrint(c)}>Reprint</button>
+                <button className="btn small ghost" onClick={() => { if (window.confirm(`Delete certificate ${c.number} of ${c.name}?`)) setData((d) => ({ ...d, certificates: (d.certificates || []).filter((x) => x.id !== c.id) })); }}>Delete</button>
+              </div></td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+    </>
+  );
+}
+
+function CertificateDocument({ cert, back }) {
+  return (
+    <>
+      <div className="row no-print" style={{ marginBottom: 16 }}>
+        <button className="btn ghost" onClick={back}>← Back</button>
+        <button className="btn navy" onClick={() => window.print()}>Print / Save PDF</button>
+        <span className="sub">Tip: in the print window choose Landscape, A4, and turn on Background graphics for the navy/gold design.</span>
+      </div>
+      <CertificateView cert={cert} />
+    </>
+  );
+}
+
+function CertificateView({ cert }) {
+  return (
+    <div className="cert-sheet">
+      <div className="cert-inner">
+        <img className="cert-logo" src="/logo.jpg" alt="WebXArtist logo" />
+        <div className="cert-institute">WebXArtist Institute</div>
+        <div className="cert-address">{BUSINESS.address} · {BUSINESS.phone}</div>
+        <div className="cert-rule" />
+        <div className="cert-title">Certificate of Completion</div>
+        <p className="cert-presented">This is to certify that</p>
+        <div className="cert-name">{cert.name}</div>
+        <p className="cert-body">
+          has successfully completed the <b>{cert.course}</b> course
+          {cert.duration ? <> of <b>{cert.duration}</b> duration</> : null} at WebXArtist Institute, Mumbra,
+          and has demonstrated dedication, practical skills and consistent performance throughout the program.
+        </p>
+        <div className="cert-foot">
+          <div className="cert-meta">
+            <div><span>Certificate ID</span><b>{cert.number}</b></div>
+            <div><span>Completion Date</span><b>{fmtDate(cert.date)}</b></div>
+          </div>
+          <div className="cert-seal" aria-hidden="true">WXA</div>
+          <div className="cert-sign">
+            <div className="cert-sign-name">Khan Zahid</div>
+            <div className="cert-sign-line" />
+            <b>Khan Zahid</b>
+            <span>Founder, WebXArtist Institute &amp; Agency</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------- Shared small pieces ----------
+function CopyUpiButton({ upiId, amount }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button type="button" className="btn ghost" onClick={async () => {
+      await copyText(upiPayLink(upiId, amount));
+      setCopied(true); setTimeout(() => setCopied(false), 2500);
+    }}>{copied ? 'UPI Link Copied ✓' : 'Copy UPI Link'}</button>
+  );
+}
+
+function TodaySummary({ isAgency, collectNow, data, onOpen }) {
+  const today = todayISO();
+  const duePeople = collectNow.filter((r) => r.pendingMonths > 0);
+  const dueAmount = duePeople.reduce((s, r) => s + r.pendingAmount, 0);
+  const followUps = (Array.isArray(data.enquiries) ? data.enquiries : [])
+    .filter((e) => e.followUpDate && e.followUpDate <= today && e.status !== 'Admission Done' && e.status !== 'Not Interested');
+  const projects = (Array.isArray(data.projects) ? data.projects : [])
+    .filter((pr) => pr.status !== 'Completed' && pr.deadline && pr.deadline <= today);
+  return (
+    <div className="card" style={{ marginTop: 18, borderLeft: '6px solid #f5a400' }}>
+      <div className="k" style={{ fontSize: 13, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '.04em' }}>Today</div>
+      <div className="row" style={{ marginTop: 8, gap: 18 }}>
+        <span><b style={{ color: duePeople.length ? '#c62828' : '#0a7d42' }}>{duePeople.length}</b> {isAgency ? 'client(s)' : 'student(s)'} payment due/overdue · <b>{inr(dueAmount)}</b></span>
+        {!isAgency && <button type="button" className="name-link" onClick={() => onOpen('enquiries')}>
+          <b style={{ color: followUps.length ? '#c62828' : '#0a7d42' }}>{followUps.length}</b> enquiry follow-up(s) due today/overdue
+        </button>}
+        {isAgency && <button type="button" className="name-link" onClick={() => onOpen('projects')}>
+          <b style={{ color: projects.length ? '#c62828' : '#0a7d42' }}>{projects.length}</b> project(s) due/overdue
+        </button>}
+      </div>
+    </div>
+  );
+}
+
+// ---------- Agency: Client Project Tracker ----------
+const PROJECT_STATUSES = ['Not Started', 'In Progress', 'Waiting Client', 'Completed'];
+
+function Projects({ data, setData }) {
+  const clients = data.people.filter((x) => x.kind === 'client');
+  const list = [...(Array.isArray(data.projects) ? data.projects : [])]
+    .sort((a, b) => (a.status === 'Completed') - (b.status === 'Completed') || (a.deadline || '9999').localeCompare(b.deadline || '9999'));
+  const empty = { clientId: '', clientName: '', service: '', startDate: todayISO(), deadline: '', status: 'Not Started', progress: 0, notes: '' };
+  const [f, setF] = useState(empty);
+  const [editId, setEditId] = useState(null);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const today = todayISO();
+  const in3 = new Date(); in3.setDate(in3.getDate() + 3);
+  const in3ISO = in3.toISOString().slice(0, 10);
+  const save = (e) => {
+    e.preventDefault();
+    const client = clients.find((c) => c.id === Number(f.clientId));
+    const rec = {
+      clientId: client ? client.id : null,
+      clientName: client ? client.name : f.clientName.trim(),
+      service: f.service.trim(), startDate: f.startDate, deadline: f.deadline,
+      status: f.status, progress: Math.min(100, Math.max(0, Number(f.progress) || 0)),
+      notes: f.notes.trim(),
+    };
+    if (!rec.clientName || !rec.service) return;
+    if (editId) {
+      setData((d) => ({ ...d, projects: (d.projects || []).map((x) => x.id === editId ? { ...x, ...rec } : x) }));
+    } else {
+      setData((d) => ({ ...d, projects: [...(Array.isArray(d.projects) ? d.projects : []), { ...rec, id: Date.now() }] }));
+    }
+    setF(empty); setEditId(null);
+  };
+  const deadlinePill = (pr) => {
+    if (pr.status === 'Completed') return <span className="pill paid">Completed</span>;
+    if (!pr.deadline) return <span className="pill unpaid">No deadline</span>;
+    if (pr.deadline < today) return <span className="pill overdue">Overdue · {fmtDate(pr.deadline)}</span>;
+    if (pr.deadline === today) return <span className="pill overdue">Due Today</span>;
+    if (pr.deadline <= in3ISO) return <span className="pill unpaid">Due Soon · {fmtDate(pr.deadline)}</span>;
+    return <span className="pill active-status">{fmtDate(pr.deadline)}</span>;
+  };
+  return (
+    <>
+      <h2 style={{ marginTop: 0 }}>Client Projects</h2>
+      <form className="card" onSubmit={save}>
+        <h3 style={{ marginTop: 0 }}>{editId ? 'Edit Project' : 'Add Project'}</h3>
+        <div className="grid2">
+          <div><label>Client</label>
+            <select value={f.clientId} onChange={set('clientId')}>
+              <option value="">New / other business (type name below)</option>
+              {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select></div>
+          <div><label>Business Name (if not in client list)</label>
+            <input value={f.clientName} onChange={set('clientName')} placeholder="e.g. NaaZ Achievers Point" disabled={Boolean(f.clientId)} /></div>
+          <div><label>Service / Work *</label><input required value={f.service} onChange={set('service')} placeholder="e.g. Website Design" /></div>
+          <div><label>Status</label>
+            <select value={f.status} onChange={set('status')}>{PROJECT_STATUSES.map((st) => <option key={st}>{st}</option>)}</select></div>
+          <div><label>Start Date</label><input type="date" value={f.startDate} onChange={set('startDate')} /></div>
+          <div><label>Deadline</label><input type="date" value={f.deadline} onChange={set('deadline')} /></div>
+          <div><label>Progress (%)</label><input type="number" min="0" max="100" value={f.progress} onChange={set('progress')} /></div>
+        </div>
+        <label>Notes</label>
+        <textarea rows="2" value={f.notes} onChange={set('notes')} placeholder="What is pending, what client has to send, etc." />
+        <div className="form-actions">
+          <button className="btn" type="submit">{editId ? 'Save Changes' : 'Add Project'}</button>
+          {editId && <button className="btn ghost" type="button" onClick={() => { setEditId(null); setF(empty); }}>Cancel Edit</button>}
+        </div>
+      </form>
+
+      <h2>All Projects ({list.length})</h2>
+      {list.length === 0 ? <p style={{ color: '#64748b' }}>No projects yet. Add the first client project above.</p> : (
+        <div className="table-wrap"><table className="table">
+          <thead><tr><th>Client</th><th>Service</th><th>Status</th><th>Progress</th><th>Deadline</th><th>Notes</th><th>Actions</th></tr></thead>
+          <tbody>{list.map((pr) => (
+            <tr key={pr.id}>
+              <td data-label="Client"><b>{pr.clientName}</b>{pr.startDate && <span className="sub" style={{ display: 'block' }}>Started {fmtDate(pr.startDate)}</span>}</td>
+              <td data-label="Service">{pr.service}</td>
+              <td data-label="Status">{pr.status}</td>
+              <td data-label="Progress">
+                <div className="progress" style={{ minWidth: 90 }}><i style={{ width: (pr.progress || 0) + '%' }} /></div>
+                <span className="sub">{pr.progress || 0}%</span>
+              </td>
+              <td data-label="Deadline">{deadlinePill(pr)}</td>
+              <td data-label="Notes" style={{ whiteSpace: 'pre-line' }}>{pr.notes || '-'}</td>
+              <td data-label="Actions" className="cell-actions"><div className="actions">
+                <button className="btn small ghost" onClick={() => { setEditId(pr.id); setF({ clientId: pr.clientId || '', clientName: pr.clientName || '', service: pr.service || '', startDate: pr.startDate || todayISO(), deadline: pr.deadline || '', status: pr.status || 'Not Started', progress: pr.progress || 0, notes: pr.notes || '' }); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Edit</button>
+                <button className="btn small ghost" onClick={() => { if (window.confirm(`Delete project of ${pr.clientName}?`)) setData((d) => ({ ...d, projects: (d.projects || []).filter((x) => x.id !== pr.id) })); }}>Delete</button>
+              </div></td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+    </>
+  );
+}
+
+// ---------- Agency: Quotation / Proposal Generator ----------
+const QUOTE_PACKAGES = {
+  standard: {
+    label: 'Standard Website — Rs. 14,999 one-time', amount: 14999,
+    items: ['Professional website design (mobile friendly)', 'Course / service pages', 'WhatsApp enquiry button', 'Google visibility setup', 'One year support'],
+  },
+  premium: {
+    label: 'Premium Website with Admin Panel — Rs. 24,999 one-time', amount: 24999,
+    items: ['Everything in Standard Website', 'Admin panel to manage complete website', 'Manage courses / services anytime', 'Manage enquiries and student/client details', 'One year support'],
+  },
+  custom: { label: 'Custom Package', amount: 0, items: [''] },
+};
+
+function Quotations({ data, setData, onPrint }) {
+  const issued = [...(Array.isArray(data.quotations) ? data.quotations : [])].sort((a, b) => b.id - a.id);
+  const nextNo = (data.counters && data.counters.qtNo) || (issued.length + 1);
+  const [f, setF] = useState({ business: '', phone: '', pkg: 'standard', amount: 14999, items: QUOTE_PACKAGES.standard.items.join('\n'), validityDays: 7, note: 'Domain and hosting charges are separate at actual cost.' });
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const pickPackage = (e) => {
+    const pkg = e.target.value;
+    setF({ ...f, pkg, amount: QUOTE_PACKAGES[pkg].amount, items: QUOTE_PACKAGES[pkg].items.join('\n') });
+  };
+  const generate = (e) => {
+    e.preventDefault();
+    if (!f.business.trim() || !(Number(f.amount) > 0)) return;
+    const quote = {
+      id: Date.now(),
+      number: 'WXA-QT-' + String(nextNo).padStart(4, '0'),
+      business: f.business.trim(), phone: f.phone.trim(),
+      packageLabel: QUOTE_PACKAGES[f.pkg].label,
+      amount: Number(f.amount),
+      items: f.items.split('\n').map((x) => x.trim()).filter(Boolean),
+      validityDays: Math.max(1, Number(f.validityDays) || 7),
+      note: f.note.trim(), date: todayISO(),
+    };
+    setData((d) => ({
+      ...d,
+      quotations: [...(Array.isArray(d.quotations) ? d.quotations : []), quote],
+      counters: { ...d.counters, qtNo: ((d.counters && d.counters.qtNo) || (issued.length + 1)) + 1 },
+    }));
+    onPrint(quote);
+  };
+  return (
+    <>
+      <h2 style={{ marginTop: 0 }}>Quotation / Proposal Generator</h2>
+      <form className="card" onSubmit={generate}>
+        <div className="grid2">
+          <div><label>Client / Business Name *</label><input required value={f.business} onChange={set('business')} placeholder="e.g. NaaZ Achievers Point" /></div>
+          <div><label>Client WhatsApp Number</label><input type="tel" inputMode="tel" value={f.phone} onChange={set('phone')} placeholder="10-digit mobile number" /></div>
+          <div><label>Package *</label>
+            <select value={f.pkg} onChange={pickPackage}>
+              {Object.entries(QUOTE_PACKAGES).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+            </select></div>
+          <div><label>Total Amount (Rs.) *</label><input required type="number" min="1" value={f.amount} onChange={set('amount')} /></div>
+          <div><label>Validity (days)</label><input type="number" min="1" max="90" value={f.validityDays} onChange={set('validityDays')} /></div>
+        </div>
+        <label>Included Items (one per line)</label>
+        <textarea rows="6" value={f.items} onChange={set('items')} />
+        <label>Note</label>
+        <input value={f.note} onChange={set('note')} />
+        <div className="form-actions">
+          <button className="btn navy" type="submit">Generate Quotation (WXA-QT-{String(nextNo).padStart(4, '0')})</button>
+        </div>
+      </form>
+
+      <h2>Issued Quotations ({issued.length})</h2>
+      {issued.length === 0 ? <p style={{ color: '#64748b' }}>No quotations yet.</p> : (
+        <div className="table-wrap"><table className="table">
+          <thead><tr><th>Quotation No.</th><th>Business</th><th>Package</th><th>Amount</th><th>Date</th><th>Actions</th></tr></thead>
+          <tbody>{issued.map((q) => (
+            <tr key={q.id}>
+              <td data-label="Quotation No."><b>{q.number}</b></td>
+              <td data-label="Business">{q.business}</td>
+              <td data-label="Package">{q.packageLabel}</td>
+              <td data-label="Amount"><b>{inr(q.amount)}</b></td>
+              <td data-label="Date">{fmtDate(q.date)}</td>
+              <td data-label="Actions" className="cell-actions"><div className="actions">
+                <button className="btn small navy" onClick={() => onPrint(q)}>View / Print</button>
+                <button className="btn small ghost" onClick={() => { if (window.confirm(`Delete quotation ${q.number}?`)) setData((d) => ({ ...d, quotations: (d.quotations || []).filter((x) => x.id !== q.id) })); }}>Delete</button>
+              </div></td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+    </>
+  );
+}
+
+function QuotationDocument({ quote, back }) {
+  const validTill = new Date(quote.date + 'T00:00:00');
+  validTill.setDate(validTill.getDate() + (quote.validityDays || 7));
+  const waText = `Hello, this is WebXArtist.\nPlease find your quotation ${quote.number} for ${quote.business}.\nPackage: ${quote.packageLabel}\nTotal: ${inr(quote.amount)} (one-time)\nValid till: ${validTill.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}\nPlease let us know if you would like to proceed. Thank you!`;
+  const num = (quote.phone || '').replace(/\D/g, '');
+  return (
+    <>
+      <div className="row no-print" style={{ marginBottom: 16 }}>
+        <button className="btn ghost" onClick={back}>← Back</button>
+        <button className="btn navy" onClick={() => window.print()}>Print / Save PDF</button>
+        <a className="btn" target="_blank" rel="noreferrer"
+          href={`https://wa.me/${num ? (num.length === 10 ? '91' + num : num) : ''}?text=${encodeURIComponent(waText)}`}>
+          Share on WhatsApp
+        </a>
+      </div>
+      <div className="doc">
+        <div className="doc-head">
+          <div className="doc-brand"><img src="/logo.jpg" alt="WebXArtist logo" />
+            <div><b>WebXArtist Institute &amp; Agency</b>
+              <div className="sub">{BUSINESS.address}<br />{BUSINESS.phone} · {BUSINESS.website}</div></div>
+          </div>
+          <div className="doc-title">
+            <div className="big">QUOTATION</div>
+            <div>{quote.number}</div>
+          </div>
+        </div>
+        <div className="doc-body">
+          <table><tbody>
+            <tr><td><b>Prepared For</b></td><td>{quote.business}{quote.phone ? ' · ' + quote.phone : ''}</td></tr>
+            <tr><td><b>Date</b></td><td>{fmtDate(quote.date)}</td></tr>
+            <tr><td><b>Valid Till</b></td><td>{validTill.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })} ({quote.validityDays} days)</td></tr>
+            <tr><td><b>Package</b></td><td>{quote.packageLabel}</td></tr>
+          </tbody></table>
+          <h3 style={{ margin: '20px 0 8px', color: '#06183a' }}>What Is Included</h3>
+          <ul style={{ marginLeft: 20, lineHeight: 1.9 }}>
+            {(quote.items || []).map((item, i) => <li key={i}>{item}</li>)}
+          </ul>
+          <table style={{ marginTop: 18 }}><tbody>
+            <tr><td><b>Total Amount</b></td><td><b style={{ fontSize: 20, color: '#06183a' }}>{inr(quote.amount)}</b> one-time</td></tr>
+          </tbody></table>
+          {quote.note && <p style={{ marginTop: 14, color: '#64748b' }}>{quote.note}</p>}
+          <p style={{ marginTop: 26 }}><b>WebXArtist Institute &amp; Agency</b><br />
+            <span style={{ color: '#64748b' }}>{BUSINESS.address} · {BUSINESS.phone}</span></p>
+        </div>
+      </div>
+    </>
+  );
+}
+
+// ---------- Agency: Monthly Client Report ----------
+function Reports({ data, setData, onPrint }) {
+  const clients = data.people.filter((x) => x.kind === 'client');
+  const issued = [...(Array.isArray(data.reports) ? data.reports : [])].sort((a, b) => b.id - a.id);
+  const [f, setF] = useState({
+    clientId: '', clientName: '', month: todayISO().slice(0, 7),
+    calls: '', whatsappEnquiries: '', googleViews: '', reviewsAdded: '', workDone: '',
+  });
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const generate = (e) => {
+    e.preventDefault();
+    const client = clients.find((c) => c.id === Number(f.clientId));
+    const report = {
+      id: Date.now(),
+      clientId: client ? client.id : null,
+      clientName: client ? client.name : f.clientName.trim(),
+      phone: client ? (client.phone || '') : '',
+      month: f.month,
+      calls: Number(f.calls) || 0,
+      whatsappEnquiries: Number(f.whatsappEnquiries) || 0,
+      googleViews: Number(f.googleViews) || 0,
+      reviewsAdded: Number(f.reviewsAdded) || 0,
+      workDone: f.workDone.trim(),
+      date: todayISO(),
+    };
+    if (!report.clientName || !report.month) return;
+    setData((d) => ({ ...d, reports: [...(Array.isArray(d.reports) ? d.reports : []), report] }));
+    onPrint(report);
+  };
+  const monthLabel = (m) => m ? new Date(m + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }) : '-';
+  return (
+    <>
+      <h2 style={{ marginTop: 0 }}>Monthly Client Report</h2>
+      <form className="card" onSubmit={generate}>
+        <div className="grid2">
+          <div><label>Client</label>
+            <select value={f.clientId} onChange={set('clientId')}>
+              <option value="">Other business (type name below)</option>
+              {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select></div>
+          <div><label>Business Name (if not in client list)</label>
+            <input value={f.clientName} onChange={set('clientName')} placeholder="Business name" disabled={Boolean(f.clientId)} /></div>
+          <div><label>Report Month *</label><input type="month" required value={f.month} onChange={set('month')} /></div>
+          <div><label>Calls Received</label><input type="number" min="0" value={f.calls} onChange={set('calls')} placeholder="0" /></div>
+          <div><label>WhatsApp Enquiries</label><input type="number" min="0" value={f.whatsappEnquiries} onChange={set('whatsappEnquiries')} placeholder="0" /></div>
+          <div><label>Google Profile Views</label><input type="number" min="0" value={f.googleViews} onChange={set('googleViews')} placeholder="0" /></div>
+          <div><label>New Google Reviews</label><input type="number" min="0" value={f.reviewsAdded} onChange={set('reviewsAdded')} placeholder="0" /></div>
+        </div>
+        <label>Work Done This Month</label>
+        <textarea rows="4" value={f.workDone} onChange={set('workDone')}
+          placeholder="One work per line, e.g. 12 social media posts published" />
+        <div className="form-actions">
+          <button className="btn navy" type="submit">Generate Report</button>
+        </div>
+      </form>
+
+      <h2>Saved Reports ({issued.length})</h2>
+      {issued.length === 0 ? <p style={{ color: '#64748b' }}>No reports yet.</p> : (
+        <div className="table-wrap"><table className="table">
+          <thead><tr><th>Client</th><th>Month</th><th>Calls</th><th>WhatsApp</th><th>Google Views</th><th>Reviews</th><th>Actions</th></tr></thead>
+          <tbody>{issued.map((r) => (
+            <tr key={r.id}>
+              <td data-label="Client"><b>{r.clientName}</b></td>
+              <td data-label="Month">{monthLabel(r.month)}</td>
+              <td data-label="Calls">{r.calls}</td>
+              <td data-label="WhatsApp">{r.whatsappEnquiries}</td>
+              <td data-label="Google Views">{r.googleViews}</td>
+              <td data-label="Reviews">{r.reviewsAdded}</td>
+              <td data-label="Actions" className="cell-actions"><div className="actions">
+                <button className="btn small navy" onClick={() => onPrint(r)}>View / Print</button>
+                <button className="btn small ghost" onClick={() => { if (window.confirm(`Delete report of ${r.clientName}?`)) setData((d) => ({ ...d, reports: (d.reports || []).filter((x) => x.id !== r.id) })); }}>Delete</button>
+              </div></td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+    </>
+  );
+}
+
+function ReportDocument({ report, back }) {
+  const monthLabel = report.month
+    ? new Date(report.month + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }) : '-';
+  const waText = `Hello, this is WebXArtist.\nYour monthly report for ${monthLabel} is ready.\nCalls received: ${report.calls}\nWhatsApp enquiries: ${report.whatsappEnquiries}\nGoogle profile views: ${report.googleViews}\nNew Google reviews: ${report.reviewsAdded}\nThank you for growing with WebXArtist.`;
+  const num = (report.phone || '').replace(/\D/g, '');
+  const metric = (label, value) => (
+    <div className="card" style={{ textAlign: 'center' }}>
+      <div className="k">{label}</div>
+      <div className="v">{Number(value || 0).toLocaleString('en-IN')}</div>
+    </div>
+  );
+  return (
+    <>
+      <div className="row no-print" style={{ marginBottom: 16 }}>
+        <button className="btn ghost" onClick={back}>← Back</button>
+        <button className="btn navy" onClick={() => window.print()}>Print / Save PDF</button>
+        <a className="btn" target="_blank" rel="noreferrer"
+          href={`https://wa.me/${num ? (num.length === 10 ? '91' + num : num) : ''}?text=${encodeURIComponent(waText)}`}>
+          WhatsApp Summary
+        </a>
+      </div>
+      <div className="doc">
+        <div className="doc-head">
+          <div className="doc-brand"><img src="/logo.jpg" alt="WebXArtist logo" />
+            <div><b>WebXArtist Institute &amp; Agency</b>
+              <div className="sub">{BUSINESS.address}<br />{BUSINESS.phone} · {BUSINESS.website}</div></div>
+          </div>
+          <div className="doc-title">
+            <div className="big">MONTHLY REPORT</div>
+            <div>{monthLabel}</div>
+          </div>
+        </div>
+        <div className="doc-body">
+          <p style={{ fontSize: 17 }}>Report for <b>{report.clientName}</b> · {monthLabel}</p>
+          <div className="cards">
+            {metric('Calls Received', report.calls)}
+            {metric('WhatsApp Enquiries', report.whatsappEnquiries)}
+            {metric('Google Profile Views', report.googleViews)}
+            {metric('New Google Reviews', report.reviewsAdded)}
+          </div>
+          {report.workDone && (
+            <>
+              <h3 style={{ margin: '8px 0', color: '#06183a' }}>Work Done This Month</h3>
+              <ul style={{ marginLeft: 20, lineHeight: 1.9 }}>
+                {report.workDone.split('\n').map((x) => x.trim()).filter(Boolean).map((line, i) => <li key={i}>{line}</li>)}
+              </ul>
+            </>
+          )}
+          <p style={{ marginTop: 22, color: '#475569' }}>
+            Thank you for growing with WebXArtist. We will continue working to bring you more calls, enquiries and customers next month.
+          </p>
+          <p style={{ marginTop: 20 }}><b>WebXArtist Institute &amp; Agency</b><br />
+            <span style={{ color: '#64748b' }}>{BUSINESS.address} · {BUSINESS.phone}</span></p>
         </div>
       </div>
     </>

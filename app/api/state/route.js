@@ -37,9 +37,31 @@ export async function POST(req) {
   }
   try {
     const db = await getDb();
+    // Protect public Online Admission Form submissions: if the admin browser
+    // loaded the ledger before a new admission enquiry arrived, its whole-
+    // ledger save must not wipe that enquiry. Server enquiries whose id is
+    // missing from the incoming data are kept (incoming wins for same id,
+    // so status changes and deletes of known enquiries still work — a delete
+    // in a fresh session removes it; only unseen new enquiries are preserved).
+    const existing = await db.collection('ledger').findOne(
+      { _id: 'main' }, { projection: { 'data.enquiries': 1 } }
+    );
+    const incoming = Array.isArray(body.data.enquiries) ? body.data.enquiries : [];
+    const incomingIds = new Set(incoming.map((e) => e && e.id));
+    // knownEnquiryIds = enquiry ids the admin browser had loaded. A server
+    // enquiry in that set but missing from incoming was deleted on purpose;
+    // one outside that set arrived after load and must be preserved.
+    const knownIds = Array.isArray(body.knownEnquiryIds) ? new Set(body.knownEnquiryIds) : null;
+    const serverOnly = (existing && existing.data && Array.isArray(existing.data.enquiries)
+      ? existing.data.enquiries : [])
+      .filter((e) => e && e.source === 'Online Admission Form' && !incomingIds.has(e.id)
+        && (!knownIds || !knownIds.has(e.id)));
+    const data = serverOnly.length
+      ? { ...body.data, enquiries: [...incoming, ...serverOnly] }
+      : body.data;
     await db.collection('ledger').updateOne(
       { _id: 'main' },
-      { $set: { data: body.data, updatedAt: new Date() } },
+      { $set: { data, updatedAt: new Date() } },
       { upsert: true }
     );
     return NextResponse.json({ ok: true, mode: 'mongodb' });

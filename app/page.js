@@ -45,6 +45,14 @@ const inferCategory = (person) => {
   return person.course || 'Web Development';
 };
 const studentStatus = (person) => (person && person.status === 'Completed' ? 'Completed' : 'Active');
+const durationMonths = (person) => {
+  const n = Math.round(Number(person && person.durationMonths));
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+const durationLabel = (person) => {
+  const n = durationMonths(person);
+  return n ? `Duration: ${n} ${n === 1 ? 'month' : 'months'}` : '';
+};
 const categoriesOf = (data) => {
   const seen = new Set(); const out = [];
   const add = (name) => { const n = String(name || '').trim(); if (n && !seen.has(n.toLowerCase())) { seen.add(n.toLowerCase()); out.push(n); } };
@@ -135,14 +143,15 @@ export default function Home() {
 
     // Remaining months: number of unpaid instalments if the fees were split
     // into instalments, otherwise estimate from the admission/start date
-    // assuming a 6-month course, counted from the next due date to course end.
+    // assuming the student's course duration (6 months if not set),
+    // counted from the next due date to course end.
     let months = 1;
     if (unpaid.length > 1) {
       months = unpaid.length;
     } else if (p.startDate && next.due) {
       const start = new Date(p.startDate + 'T00:00:00');
       const end = new Date(start);
-      end.setMonth(end.getMonth() + 6);
+      end.setMonth(end.getMonth() + (durationMonths(p) || 6));
       const due = new Date(next.due + 'T00:00:00');
       months = Math.max(1, Math.round((end - due) / (30.44 * 24 * 60 * 60 * 1000)));
     }
@@ -162,6 +171,7 @@ export default function Home() {
     ];
     if (p.startDate) lines.push(`${isClient ? 'Start Date' : 'Admission Date'}: ${fmtDate(p.startDate)}`);
     lines.push(`${isClient ? 'Service' : 'Course'}: ${p.course || inv.title}`);
+    if (!isClient && durationMonths(p)) lines.push(`Course Duration: ${durationMonths(p)} ${durationMonths(p) === 1 ? 'month' : 'months'}`);
     if (isClient) lines.push(`Billing: ${billingType(p)}`);
     if (monthlyBilling) {
       if (overdue.length > 0) {
@@ -190,10 +200,10 @@ export default function Home() {
   }
 
   function exportCSV() {
-    const rows = [['Invoice', 'Name', 'Type', 'Category', 'Student Status', 'Title', 'Amount', 'Paid', 'Balance', 'Due Date', 'Status']];
+    const rows = [['Invoice', 'Name', 'Type', 'Category', 'Student Status', 'Course Duration (months)', 'Title', 'Amount', 'Paid', 'Balance', 'Due Date', 'Status']];
     data.invoices.forEach((inv) => {
       const p = person(inv.personId);
-      rows.push([inv.number, p.name || '', p.kind || '', p.kind === 'client' ? inferClientCategory(p) + ' / ' + billingType(p) : inferCategory(p), studentStatus(p), inv.title, inv.amount, paidOf(inv.id), inv.amount - paidOf(inv.id), inv.due, statusOf(inv)]);
+      rows.push([inv.number, p.name || '', p.kind || '', p.kind === 'client' ? inferClientCategory(p) + ' / ' + billingType(p) : inferCategory(p), studentStatus(p), p.kind === 'client' ? '' : (durationMonths(p) || ''), inv.title, inv.amount, paidOf(inv.id), inv.amount - paidOf(inv.id), inv.due, statusOf(inv)]);
     });
     const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
     const a = document.createElement('a');
@@ -462,7 +472,7 @@ function PeopleList({ kind, data, personStats, onAdd, onInvoice, onProfile, sele
                   <div className="avatar" aria-hidden="true">{initials(p.name)}</div>
                   <div className="profile-title">
                     <h3>{p.name}</h3>
-                    <div className="sub">{p.course || (isStudent ? 'Student' : 'Client')}{p.batch ? ' · ' + p.batch + ' batch' : ''}</div>
+                    <div className="sub">{p.course || (isStudent ? 'Student' : 'Client')}{p.batch ? ' · ' + p.batch + ' batch' : ''}{isStudent && durationLabel(p) ? ' · ' + durationLabel(p) : ''}</div>
                     {(p.address || p.phone) && <div className="sub">{p.address || ''}{p.phone ? ' · ' + p.phone : ''}</div>}
                   </div>
                   <span className="chev" aria-hidden="true">›</span>
@@ -503,7 +513,7 @@ function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay
         <div className="profile-hero-info">
           <div className="k">{isStudent ? 'Institute Student' : 'Agency Client'}</div>
           <h1>{p.name}</h1>
-          <p>{p.course || (isStudent ? 'Student' : 'Client')}{p.batch ? ' · ' + p.batch + ' batch' : ''}</p>
+          <p>{p.course || (isStudent ? 'Student' : 'Client')}{p.batch ? ' · ' + p.batch + ' batch' : ''}{isStudent && durationLabel(p) ? ' · ' + durationLabel(p) : ''}</p>
           <p className="hero-sub">{[p.address, p.phone, p.startDate ? 'Started ' + fmtDate(p.startDate) : ''].filter(Boolean).join(' · ')}</p>
           {<div className="tag-row hero-tags"><span className="tag light">{isStudent ? inferCategory(p) : inferClientCategory(p)}</span>{!isStudent && <span className="tag light">{billingType(p)}</span>}<span className={'pill ' + (studentStatus(p) === 'Completed' ? 'completed' : 'active-status')}>{studentStatus(p)}</span></div>}
         </div>
@@ -581,10 +591,10 @@ function CategoryForm({ save, close, kind }) {
 }
 
 function PersonForm({ kind, save, close, categories = DEFAULT_CATEGORIES, presetCategory }) {
-  const [f, setF] = useState({ kind, name: '', phone: '', course: '', batch: '', address: '', startDate: todayISO(), category: presetCategory || categories[0] || 'Web Development', status: 'Active', billingType: 'One-Time' });
+  const [f, setF] = useState({ kind, name: '', phone: '', course: '', durationMonths: '', batch: '', address: '', startDate: todayISO(), category: presetCategory || categories[0] || 'Web Development', status: 'Active', billingType: 'One-Time' });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   return (
-    <form onSubmit={(e) => { e.preventDefault(); if (f.name.trim()) save(f); }}>
+    <form onSubmit={(e) => { e.preventDefault(); if (!f.name.trim()) return; const payload = { ...f }; if (kind === 'student') { const n = Math.round(Number(f.durationMonths)); if (Number.isFinite(n) && n > 0) payload.durationMonths = n; else delete payload.durationMonths; } else { delete payload.durationMonths; } save(payload); }}>
       <h3>Add {kind === 'student' ? 'Student' : 'Client'}</h3>
       <label>Full Name *</label><input required value={f.name} onChange={set('name')} placeholder="e.g. Ameen Khan" />
       <label>WhatsApp Number</label><input type="tel" inputMode="tel" autoComplete="tel" value={f.phone} onChange={set('phone')} placeholder="10-digit mobile number" />
@@ -592,6 +602,7 @@ function PersonForm({ kind, save, close, categories = DEFAULT_CATEGORIES, preset
       {kind === 'client' && <><label>Billing Type *</label><select value={f.billingType} onChange={set('billingType')} required><option>One-Time</option><option>Monthly</option></select></>}
       <label>{kind === 'student' ? 'Course Name' : 'Service'}</label><input value={f.course} onChange={set('course')} placeholder={kind === 'student' ? 'e.g. Full Stack (MERN Stack)' : 'e.g. Website Design'} />
       {<><label>Status</label><select value={f.status} onChange={set('status')}><option>Active</option><option>Completed</option></select></>}
+      {kind === 'student' && <><label>Duration (months)</label><input type="number" inputMode="numeric" min="1" max="60" step="1" value={f.durationMonths} onChange={set('durationMonths')} placeholder="e.g. 6" /></>}
       {kind === 'student' && <><label>Batch</label><input value={f.batch} onChange={set('batch')} placeholder="Morning / Evening" /></>}
       <label>Address</label><input value={f.address} onChange={set('address')} placeholder="Area, Mumbra" />
       <div className="form-actions">
@@ -696,7 +707,7 @@ function Document({ doc, data, person, paidOf, statusOf, back }) {
           <table><tbody>
             <tr><td><b>{p.kind === 'client' ? 'Client' : 'Student'}</b></td><td>{p.name}</td></tr>
             {p.address && <tr><td><b>Address</b></td><td>{p.address}</td></tr>}
-            {p.course && <tr><td><b>{p.kind === 'client' ? 'Service' : 'Course'}</b></td><td>{p.course}{p.batch ? ' · ' + p.batch + ' batch' : ''}</td></tr>}
+            {p.course && <tr><td><b>{p.kind === 'client' ? 'Service' : 'Course'}</b></td><td>{p.course}{p.batch ? ' · ' + p.batch + ' batch' : ''}{p.kind !== 'client' && durationLabel(p) ? ' · ' + durationLabel(p) : ''}</td></tr>}
             {<tr><td><b>Category / Status</b></td><td>{p.kind === 'client' ? inferClientCategory(p) + ' · ' + billingType(p) : inferCategory(p)} · {studentStatus(p)}</td></tr>}
             <tr><td><b>Details</b></td><td>{inv.title}</td></tr>
             <tr><td><b>Invoice No.</b></td><td>{inv.number}</td></tr>

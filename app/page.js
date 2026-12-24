@@ -531,9 +531,11 @@ export default function Home() {
                 ...d,
                 people: [...d.people, { ...p, id: d.counters.person }],
                 counters: { ...d.counters, person: d.counters.person + 1 },
-                // Converting an enquiry to a student marks that enquiry done.
+                // Converting an enquiry to a student marks that enquiry done
+                // and records which student record it became, so the enquiry
+                // shows "Enrolled" and cannot be converted twice.
                 enquiries: modal.enquiryId
-                  ? (Array.isArray(d.enquiries) ? d.enquiries : []).map((x) => x.id === modal.enquiryId ? { ...x, status: 'Admission Done' } : x)
+                  ? (Array.isArray(d.enquiries) ? d.enquiries : []).map((x) => x.id === modal.enquiryId ? { ...x, status: 'Admission Done', convertedStudentId: d.counters.person } : x)
                   : d.enquiries,
               }));
               setModal(null);
@@ -610,6 +612,19 @@ function Enquiries({ data, setData, onAdd, onConvert }) {
   const update = (id, patch) => setData((d) => ({
     ...d, enquiries: (d.enquiries || []).map((x) => x.id === id ? { ...x, ...patch } : x),
   }));
+  // Changing status to "Admission Done" must actually enroll the student:
+  // open the Convert to Student form (prefilled) instead of only changing
+  // the label. Status is NOT changed here — saving the form sets
+  // "Admission Done" + convertedStudentId; cancelling leaves the previous
+  // status untouched, so no enquiry can look admitted without a student
+  // record behind it.
+  const changeStatus = (e, status) => {
+    if (status === 'Admission Done' && !e.convertedStudentId && onConvert) {
+      onConvert(e);
+      return;
+    }
+    update(e.id, { status });
+  };
   const wa = (e) => {
     const num = (e.phone || '').replace(/\D/g, '');
     const msg = `Hello ${e.name},\nThis is WebXArtist Institute, Mumbra.\nYou enquired about ${e.course || 'our courses'}. Seats are limited in the upcoming batch.\nPlease let us know a good time today to share complete course, batch and fees details. Thank you!`;
@@ -632,12 +647,12 @@ function Enquiries({ data, setData, onAdd, onConvert }) {
       <thead><tr><th>Name</th><th>Course Interested</th><th>Enquiry Date</th><th>Status</th><th>Follow-up</th><th>Note</th><th>Actions</th></tr></thead>
       <tbody>{list.map((e) => (
         <tr key={e.id}>
-          <td data-label="Name"><span><b>{e.name}</b>{e.phone && <span className="sub" style={{ display: 'block' }}>{e.phone}</span>}{e.source && <span className="pill unpaid" style={{ marginTop: 6 }}>{e.source}</span>}</span></td>
+          <td data-label="Name"><span><b>{e.name}</b>{e.phone && <span className="sub" style={{ display: 'block' }}>{e.phone}</span>}{e.source && <span className="pill unpaid" style={{ marginTop: 6 }}>{e.source}</span>}{e.convertedStudentId ? <span className="pill paid" style={{ marginTop: 6, marginLeft: e.source ? 6 : 0 }}>Enrolled ✓</span> : e.status === 'Admission Done' ? <span className="pill overdue" style={{ marginTop: 6, marginLeft: e.source ? 6 : 0 }}>Not Enrolled Yet</span> : null}</span></td>
           <td data-label="Course">{e.course || '-'}</td>
           <td data-label="Enquiry Date">{fmtDate(e.date)}</td>
           <td data-label="Status">
             <select aria-label={`Status for ${e.name}`} value={e.status} style={{ minHeight: 44, width: 'auto', maxWidth: '100%' }}
-              onChange={(ev) => update(e.id, { status: ev.target.value })}>
+              onChange={(ev) => changeStatus(e, ev.target.value)}>
               {ENQUIRY_STATUSES.map((st) => <option key={st} value={st}>{st}</option>)}
             </select>
           </td>
@@ -651,7 +666,7 @@ function Enquiries({ data, setData, onAdd, onConvert }) {
           <td data-label="Actions" className="cell-actions"><div className="actions">
             {e.phone && <a className="btn small navy" href={wa(e)} target="_blank" rel="noreferrer">WhatsApp Follow-up</a>}
             {active(e) && <button className="btn small ghost" onClick={() => update(e.id, { lastContacted: today, followUpDate: '', status: e.status === 'New' ? 'Follow-up' : e.status })}>Mark Contacted</button>}
-            {onConvert && e.status !== 'Admission Done' && <button className="btn small" onClick={() => onConvert(e)}>Convert to Student</button>}
+            {onConvert && !e.convertedStudentId && <button className="btn small" onClick={() => onConvert(e)}>Convert to Student</button>}
             <button className="btn small ghost" onClick={() => { if (window.confirm(`Delete enquiry of ${e.name}?`)) setData((d) => ({ ...d, enquiries: (d.enquiries || []).filter((x) => x.id !== e.id) })); }}>Delete</button>
           </div></td>
         </tr>

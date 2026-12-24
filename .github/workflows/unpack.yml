@@ -1,0 +1,33 @@
+name: Unpack fees app update
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack zip into repository root and push
+        run: |
+          set -e
+          mkdir -p /tmp/unpacked
+          unzip -o webxartist-fees-manager.zip -d /tmp/unpacked
+          SRC=/tmp/unpacked
+          entries=$(find /tmp/unpacked -mindepth 1 -maxdepth 1 | wc -l)
+          if [ "$entries" -eq 1 ]; then
+            only=$(find /tmp/unpacked -mindepth 1 -maxdepth 1)
+            if [ -d "$only" ] && [ -f "$only/package.json" ]; then
+              SRC="$only"
+            fi
+          fi
+          rm -rf "$SRC/__MACOSX" /tmp/unpacked/__MACOSX
+          cp -a "$SRC"/. ./
+          rm -f webxartist-fees-manager.zip .github/workflows/unpack.yml
+          rmdir .github/workflows .github 2>/dev/null || true
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -m "Update fees app (enquiry conversion fix)" || echo "No changes to commit"
+          git push origin HEAD:main

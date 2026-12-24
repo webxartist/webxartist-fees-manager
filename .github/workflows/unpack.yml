@@ -1,0 +1,33 @@
+name: Unpack
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack zip into root
+        run: |
+          set -eux
+          test -f webxartist-fees-manager.zip
+          rm -rf /tmp/unpacked && mkdir -p /tmp/unpacked
+          unzip -o webxartist-fees-manager.zip -d /tmp/unpacked
+          find /tmp/unpacked -maxdepth 2 | head -n 100
+          SRC=/tmp/unpacked
+          if [ -d /tmp/unpacked/webxartist-fees-manager ]; then SRC=/tmp/unpacked/webxartist-fees-manager; fi
+          if [ ! -f "$SRC/package.json" ]; then
+            CAND=$(find /tmp/unpacked -maxdepth 3 -name package.json | head -n 1)
+            if [ -n "$CAND" ]; then SRC=$(dirname "$CAND"); fi
+          fi
+          echo "Source: $SRC"
+          ls -la "$SRC"
+          rsync -a --delete --exclude='.git/' --exclude='.github/' --exclude='webxartist-fees-manager.zip' --exclude='node_modules/' --exclude='.next/' --exclude='.env' "$SRC"/ ./
+          rm -f webxartist-fees-manager.zip
+          rm -rf .github
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git diff --cached --stat
+          if git diff --cached --quiet; then echo "No changes"; else git commit -m "Update fees app (student portal login fix)"; git push origin main; fi

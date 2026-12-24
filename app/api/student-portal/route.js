@@ -24,7 +24,40 @@ function rateLimited(ip) {
 }
 
 const digits10 = (v) => String(v || '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
-const normId = (v) => String(v || '').trim().toLowerCase().replace(/\s+/g, '');
+// Alphanumeric-only ID normalization: "WD-004", "wd 004" and "WD004" all match.
+const normId = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+// Stored phone fields may hold extra text/digits (country code, a second
+// number, separators). Match if any digit sequence in the stored value
+// ends with or contains the entered 10 digits.
+function phoneMatches(person, phone) {
+  const fields = [person.phone, person.whatsapp, person.mobile, person.contact, person.phoneNumber];
+  return fields.some((v) => {
+    if (v == null) return false;
+    const raw = String(v);
+    const sequences = raw.match(/\d+/g) || [];
+    const allDigits = raw.replace(/\D/g, '');
+    if (allDigits) sequences.push(allDigits);
+    return sequences.some((s) => s === phone || s.endsWith(phone) || s.includes(phone));
+  });
+}
+
+// Student ID may be stored as studentId/code, inside the address field from
+// older data entry (e.g. "RG015, Shibli Nagar"), in batch/other text, or be
+// the internal id. Match exact normalized value OR the ID appearing as a
+// substring of the alphanumeric-normalized value. Name is never used.
+function idMatches(person, studentId) {
+  if (studentId.length < 3) return false;
+  const preferred = [person.studentId, person.code, person.address, person.batch, person.id];
+  const rest = Object.entries(person)
+    .filter(([k, v]) => k !== 'name' && (typeof v === 'string' || typeof v === 'number'))
+    .map(([, v]) => v);
+  return [...preferred, ...rest].some((v) => {
+    if (v == null) return false;
+    const n = normId(v);
+    return n === studentId || (n.length > studentId.length && n.includes(studentId));
+  });
+}
 
 export async function POST(req) {
   const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim()
@@ -55,11 +88,7 @@ export async function POST(req) {
   }
 
   const people = Array.isArray(data.people) ? data.people : [];
-  // Student ID may be stored as studentId/code, in the address field from
-  // older data entry (e.g. RG015), or be the internal numeric id.
-  const idMatches = (p) => [p.studentId, p.code, p.address, p.id]
-    .some((v) => v != null && normId(v) === studentId);
-  const student = people.find((p) => p && p.kind !== 'client' && digits10(p.phone) === phone && idMatches(p));
+  const student = people.find((p) => p && p.kind !== 'client' && phoneMatches(p, phone) && idMatches(p, studentId));
   if (!student) {
     // Generic message: do not reveal whether ID or number was wrong.
     return NextResponse.json({ ok: false, error: 'Student ID or WhatsApp number did not match. Please check and try again.' }, { status: 404 });

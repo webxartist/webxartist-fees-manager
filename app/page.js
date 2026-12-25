@@ -25,7 +25,18 @@ const copyText = async (text) => {
 };
 const inr = (n) => 'Rs. ' + Number(n || 0).toLocaleString('en-IN');
 const fmtDate = (d) => (d ? new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }) : '-');
-const todayISO = () => new Date().toISOString().slice(0, 10);
+const todayISO = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+// Add whole months to a YYYY-MM-DD date keeping the same day-of-month,
+// clamped to the target month's last day (31 Jan + 1 month = 28/29 Feb,
+// never 3 Mar). Pure string/date maths: no timezone day-shift.
+const addMonthsISO = (iso, months) => {
+  const [y, m, d] = String(iso).split('-').map(Number);
+  const total = (y * 12 + (m - 1)) + months;
+  const ny = Math.floor(total / 12); const nm = (total % 12) + 1;
+  const lastDay = new Date(Date.UTC(ny, nm, 0)).getUTCDate();
+  const nd = Math.min(d, lastDay);
+  return ny + '-' + String(nm).padStart(2, '0') + '-' + String(nd).padStart(2, '0');
+};
 const DEFAULT_CATEGORIES = ['Web Development', '360 Digital Marketing', 'Core Concepts of Computer', 'Graphic Designing'];
 const DEFAULT_CLIENT_CATEGORIES = ['Web Development', '360 Digital Marketing', 'Graphic Designing', 'Social Media Creatives'];
 const inferClientCategory = (person) => {
@@ -98,9 +109,19 @@ export default function Home() {
     if (r.status === 401) { setAuthed(false); return null; }
     return r.json();
   }).then((j) => {
-    if (j && j.data) { knownEnquiryIds.current = (Array.isArray(j.data.enquiries) ? j.data.enquiries : []).map((e) => e.id); setData({ ...j.data, enquiries: Array.isArray(j.data.enquiries) ? j.data.enquiries : [], expenses: Array.isArray(j.data.expenses) ? j.data.expenses : [], attendance: Array.isArray(j.data.attendance) ? j.data.attendance : [], certificates: Array.isArray(j.data.certificates) ? j.data.certificates : [], projects: Array.isArray(j.data.projects) ? j.data.projects : [], quotations: Array.isArray(j.data.quotations) ? j.data.quotations : [], reports: Array.isArray(j.data.reports) ? j.data.reports : [] }); setMode(j.mode || 'sample'); setAuthed(true); }
+    if (j && j.data) {
+      const d = j.data;
+      const arr = (v) => (Array.isArray(v) ? v : []);
+      knownEnquiryIds.current = arr(d.enquiries).map((e) => e.id);
+      setData({ ...d, people: arr(d.people), invoices: arr(d.invoices), payments: arr(d.payments),
+        enquiries: arr(d.enquiries), expenses: arr(d.expenses), attendance: arr(d.attendance),
+        certificates: arr(d.certificates), projects: arr(d.projects), quotations: arr(d.quotations), reports: arr(d.reports),
+        settings: { upiId: '', googleReviewLink: '', terms: '', ...(d.settings || {}) },
+        counters: { person: 1, invoice: 1, payment: 1, invNo: 1, rctNo: 1, certNo: 1, qtNo: 1, ...(d.counters || {}) } });
+      setMode(j.mode || 'sample'); setAuthed(true);
+    } else if (j) { setAuthed(false); }
     loaded.current = true;
-  }).catch(() => { loaded.current = true; });
+  }).catch(() => { loaded.current = true; setAuthed(false); setLoginError('Could not load data. Please check internet and login again.'); });
   useEffect(() => { loadState(); }, []);
   const doLogin = async (e) => {
     e.preventDefault();
@@ -132,7 +153,7 @@ export default function Home() {
   }, [data]);
 
   const person = (id) => data.people.find((p) => p.id === id) || {};
-  const paidOf = (invId) => data.payments.filter((p) => p.invoiceId === invId).reduce((s, p) => s + p.amount, 0);
+  const paidOf = (invId) => data.payments.filter((p) => p.invoiceId === invId).reduce((s, p) => s + Number(p.amount || 0), 0);
   const statusOf = (inv) => {
     const bal = inv.amount - paidOf(inv.id);
     if (bal <= 0) return 'paid';
@@ -142,7 +163,7 @@ export default function Home() {
 
   const personStats = (pid) => {
     const invs = data.invoices.filter((i) => i.personId === pid).sort((a, b) => a.due.localeCompare(b.due) || a.id - b.id);
-    const total = invs.reduce((s, i) => s + i.amount, 0);
+    const total = invs.reduce((s, i) => s + Number(i.amount || 0), 0);
     const paid = invs.reduce((s, i) => s + paidOf(i.id), 0);
     const remaining = total - paid;
     const next = invs.find((i) => i.amount - paidOf(i.id) > 0) || null;
@@ -167,8 +188,8 @@ export default function Home() {
     data.invoices.forEach((inv) => { invPerson[inv.id] = inv.personId; });
     data.payments.forEach((p) => {
       if (p.date && p.date.slice(0, 7) === month) {
-        collected += p.amount;
-        if (person(invPerson[p.invoiceId]).kind === 'client') agencyCollected += p.amount; else instCollected += p.amount;
+        collected += Number(p.amount || 0);
+        if (person(invPerson[p.invoiceId]).kind === 'client') agencyCollected += Number(p.amount || 0); else instCollected += Number(p.amount || 0);
       }
     });
     const monthExpenses = (Array.isArray(data.expenses) ? data.expenses : []).filter((e) => e.date && e.date.slice(0, 7) === month);
@@ -543,7 +564,7 @@ export default function Home() {
             {modal.type === 'editPerson' && person(modal.personId).id && <PersonForm kind={person(modal.personId).kind === 'client' ? 'client' : 'student'} initial={person(modal.personId)} categories={person(modal.personId).kind === 'client' ? clientCategoriesOf(data) : categoriesOf(data)} close={() => setModal(null)} save={(edited) => {
               // Update ONLY profile fields. Invoices, payments, amounts and
               // dates are never touched by an edit.
-              setData((d) => ({ ...d, people: d.people.map((x) => x.id === modal.personId ? { ...x, name: edited.name, phone: edited.phone, studentId: edited.studentId, course: edited.course, category: edited.category, batch: edited.batch, address: edited.address, status: edited.status, ...(x.kind === 'client' ? { billingType: edited.billingType } : (edited.durationMonths ? { durationMonths: edited.durationMonths } : { durationMonths: undefined })) } : x) }));
+              setData((d) => ({ ...d, people: d.people.map((x) => x.id === modal.personId ? { ...x, name: edited.name, phone: edited.phone, studentId: edited.studentId, course: edited.course, category: edited.category, batch: edited.batch, address: edited.address, status: edited.status, startDate: edited.startDate || x.startDate, ...(x.kind === 'client' ? { billingType: edited.billingType } : (edited.durationMonths ? { durationMonths: edited.durationMonths } : { durationMonths: undefined })) } : x) }));
               if (person(modal.personId).kind === 'client') setSelectedClientCategory(edited.category); else setSelectedCategory(edited.category);
               setModal(null);
             }} />}
@@ -552,14 +573,12 @@ export default function Home() {
                 const per = Math.round(inv.amount / count);
                 const list = [];
                 for (let i = 0; i < count; i++) {
-                  const due = new Date(inv.due + 'T00:00:00');
-                  due.setMonth(due.getMonth() + i);
                   list.push({
                     id: d.counters.invoice + i, personId: inv.personId,
                     number: 'WXA-INV-' + String(d.counters.invNo + i).padStart(4, '0'),
                     title: count > 1 ? `${inv.title} (${i + 1}/${count})` : inv.title,
                     amount: i === count - 1 ? inv.amount - per * (count - 1) : per,
-                    issued: todayISO(), due: due.toISOString().slice(0, 10),
+                    issued: todayISO(), due: addMonthsISO(inv.due, i),
                   });
                 }
                 return { ...d, invoices: [...d.invoices, ...list], counters: { ...d.counters, invoice: d.counters.invoice + count, invNo: d.counters.invNo + count } };
@@ -717,11 +736,10 @@ function EnquiryForm({ save, close }) {
       <h3>Add Enquiry</h3>
       <label>Full Name *</label><input required autoFocus value={f.name} onChange={set('name')} placeholder="Student / parent name" />
       <label>WhatsApp Number</label><input type="tel" inputMode="tel" autoComplete="tel" value={f.phone} onChange={set('phone')} placeholder="10-digit mobile number" />
-      {kind === 'student' && <><label>Student ID (for Student Portal login)</label><input value={f.studentId} onChange={set('studentId')} placeholder="e.g. RG015" /></>}
       <label>Course Interested</label><input value={f.course} onChange={set('course')} placeholder="e.g. 360 Digital Marketing" />
       <div className="grid2">
         <div><label>Date</label><input type="date" required value={f.date} onChange={set('date')} /></div>
-        <div><label>Status</label><select value={f.status} onChange={set('status')}>{ENQUIRY_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}</select></div>
+        <div><label>Status</label><select value={f.status} onChange={set('status')}>{ENQUIRY_STATUSES.filter((s) => s !== 'Admission Done').map((s) => <option key={s} value={s}>{s}</option>)}</select><span className="sub" style={{ display: 'block', marginTop: 4 }}>Admission ke liye enquiry par Convert to Student use karein.</span></div>
       </div>
       <label>Next Follow-up Date</label><input type="date" value={f.followUpDate} onChange={set('followUpDate')} />
       <label>Note</label><textarea rows="3" value={f.note} onChange={set('note')} placeholder="Anything to remember for follow-up" />
@@ -740,7 +758,7 @@ function Expenses({ data, setData, onAdd, scope }) {
   const monthList = all.filter((e) => e.date && e.date.slice(0, 7) === month);
   const monthTotal = monthList.reduce((s, e) => s + Number(e.amount || 0), 0);
   const invPerson = {}; data.invoices.forEach((inv) => { invPerson[inv.id] = inv.personId; });
-  const collected = data.payments.filter((p) => p.date && p.date.slice(0, 7) === month && (!scope || ((data.people.find((x) => x.id === invPerson[p.invoiceId]) || {}).kind === 'client') === (scope === 'Agency'))).reduce((s, p) => s + p.amount, 0);
+  const collected = data.payments.filter((p) => p.date && p.date.slice(0, 7) === month && (!scope || ((data.people.find((x) => x.id === invPerson[p.invoiceId]) || {}).kind === 'client') === (scope === 'Agency'))).reduce((s, p) => s + Number(p.amount || 0), 0);
   return (
     <>
       <div className="row between">
@@ -816,7 +834,8 @@ function Attendance({ data, setData }) {
   };
   const markAll = (value) => setData((d) => {
     const all = Array.isArray(d.attendance) ? d.attendance : [];
-    const nextRecords = {};
+    const existing = all.find((a) => a.date === date);
+    const nextRecords = { ...((existing && existing.records) || {}) };
     students.forEach((p) => { nextRecords[p.id] = value; });
     return { ...d, attendance: all.some((a) => a.date === date) ? all.map((a) => a.date === date ? { ...a, records: nextRecords } : a) : [...all, { date, records: nextRecords }] };
   });
@@ -1163,7 +1182,7 @@ function PersonForm({ kind, save, close, categories = DEFAULT_CATEGORIES, preset
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (!f.name.trim()) return; const payload = { ...f, name: f.name.trim(), phone: (f.phone || '').trim(), studentId: (f.studentId || '').trim(), course: (f.course || '').trim(), batch: (f.batch || '').trim(), address: (f.address || '').trim() }; if (kind === 'student') { const n = Math.round(Number(f.durationMonths)); if (Number.isFinite(n) && n > 0) payload.durationMonths = n; else delete payload.durationMonths; } else { delete payload.durationMonths; } save(payload); }}>
       <h3>{editing ? 'Edit' : 'Add'} {kind === 'student' ? 'Student' : 'Client'}{editing ? ' Profile' : ''}</h3>
-      <label>Full Name *</label><input required value={f.name} onChange={set('name')} placeholder="e.g. Ameen Khan" />
+      <label>Full Name *</label><input required value={f.name} onChange={set('name')} placeholder="e.g. Student Name" />
       <label>WhatsApp Number</label><input type="tel" inputMode="tel" autoComplete="tel" value={f.phone} onChange={set('phone')} placeholder="10-digit mobile number" />
       {<><label>{kind === 'student' ? 'Category' : 'Service Category'} *</label><select value={f.category} onChange={set('category')} required>{categoryOptions.map((c) => <option key={c} value={c}>{c}</option>)}</select></>}
       {kind === 'client' && <><label>Billing Type *</label><select value={f.billingType} onChange={set('billingType')} required><option>One-Time</option><option>Monthly</option></select></>}
@@ -1171,6 +1190,8 @@ function PersonForm({ kind, save, close, categories = DEFAULT_CATEGORIES, preset
       {<><label>Status</label><select value={f.status} onChange={set('status')}><option>Active</option><option>Completed</option></select></>}
       {kind === 'student' && <><label>Duration (months)</label><input type="number" inputMode="numeric" min="1" max="60" step="1" value={f.durationMonths} onChange={set('durationMonths')} placeholder="e.g. 6" /></>}
       <><label>{kind === 'student' ? 'Batch' : 'Group / Batch'}</label><input value={f.batch} onChange={set('batch')} placeholder={kind === 'student' ? 'Morning / Evening' : 'e.g. Monthly Clients'} /></>
+      {kind === 'student' && <><label>Student ID (for Student Portal login)</label><input value={f.studentId} onChange={set('studentId')} placeholder="e.g. WD004" /></>}
+      <label>{kind === 'student' ? 'Admission Date' : 'Start Date'}</label><input type="date" value={f.startDate} onChange={set('startDate')} />
       <label>Address</label><input value={f.address} onChange={set('address')} placeholder="Area, Mumbra" />
       <div className="form-actions">
         <button className="btn" type="submit">{editing ? 'Save Changes' : 'Save'}</button>
@@ -1184,7 +1205,7 @@ function InvoiceForm({ data, presetPerson, save, close }) {
   const [f, setF] = useState({ personId: presetPerson || (data.people[0] && data.people[0].id) || '', title: '', amount: '', due: todayISO(), count: 1 });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   return (
-    <form onSubmit={(e) => { e.preventDefault(); save({ personId: Number(f.personId), title: f.title, amount: Number(f.amount), due: f.due }, Math.max(1, Number(f.count) || 1)); }}>
+    <form onSubmit={(e) => { e.preventDefault(); const amt = Math.round(Number(f.amount)); if (!f.personId || !(amt > 0) || !f.due) return; save({ personId: Number(f.personId), title: f.title.trim(), amount: amt, due: f.due }, Math.min(60, Math.max(1, Math.round(Number(f.count) || 1)))); }}>
       <h3>New Invoice / Fee Bill</h3>
       <label>Student / Client</label>
       <select value={f.personId} onChange={set('personId')} required>
@@ -1208,10 +1229,10 @@ function PaymentForm({ inv, person, balance, save, close }) {
   const [amt, setAmt] = useState(balance);
   const [method, setMethod] = useState('Cash');
   return (
-    <form onSubmit={(e) => { e.preventDefault(); save(Number(amt), method); }}>
+    <form onSubmit={(e) => { e.preventDefault(); const a = Math.round(Number(amt)); if (!(a > 0) || a > balance) { window.alert('Amount must be between Rs. 1 and the balance ' + inr(balance) + '. Overpayment is not allowed.'); return; } save(a, method); }}>
       <h3>Collect Payment</h3>
       <p style={{ color: '#64748b', marginTop: 6 }}>{person.name} · {inv.number} · Balance {inr(balance)}</p>
-      <label>Amount (Rs.) *</label><input required type="number" inputMode="numeric" min="1" value={amt} onChange={(e) => setAmt(e.target.value)} />
+      <label>Amount (Rs.) *</label><input required type="number" inputMode="numeric" min="1" max={balance} value={amt} onChange={(e) => setAmt(e.target.value)} />
       <label>Method</label>
       <select value={method} onChange={(e) => setMethod(e.target.value)}>
         <option>Cash</option><option>UPI</option><option>Bank Transfer</option><option>Card</option><option>Other</option>
@@ -1492,7 +1513,7 @@ function Projects({ data, setData }) {
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const today = todayISO();
   const in3 = new Date(); in3.setDate(in3.getDate() + 3);
-  const in3ISO = in3.toISOString().slice(0, 10);
+  const in3ISO = in3.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
   const save = (e) => {
     e.preventDefault();
     const client = clients.find((c) => c.id === Number(f.clientId));
@@ -1729,10 +1750,10 @@ function Reports({ data, setData, onPrint }) {
       clientName: client ? client.name : f.clientName.trim(),
       phone: client ? (client.phone || '') : '',
       month: f.month,
-      calls: Number(f.calls) || 0,
-      whatsappEnquiries: Number(f.whatsappEnquiries) || 0,
-      googleViews: Number(f.googleViews) || 0,
-      reviewsAdded: Number(f.reviewsAdded) || 0,
+      calls: Math.max(0, Math.round(Number(f.calls) || 0)),
+      whatsappEnquiries: Math.max(0, Math.round(Number(f.whatsappEnquiries) || 0)),
+      googleViews: Math.max(0, Math.round(Number(f.googleViews) || 0)),
+      reviewsAdded: Math.max(0, Math.round(Number(f.reviewsAdded) || 0)),
       workDone: f.workDone.trim(),
       date: todayISO(),
     };

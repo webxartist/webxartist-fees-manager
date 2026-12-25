@@ -23,7 +23,9 @@ export async function GET() {
     }
     return NextResponse.json({ mode: 'mongodb', data: doc.data });
   } catch (e) {
-    return NextResponse.json({ mode: 'sample', data: SEED, error: 'MongoDB connection failed, showing sample data.' });
+    // Never fall back to sample data here: if the admin then saved, the
+    // sample ledger would overwrite the real MongoDB data.
+    return NextResponse.json({ ok: false, error: 'Database connection failed. Please try again shortly.' }, { status: 500 });
   }
 }
 

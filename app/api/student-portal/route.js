@@ -96,12 +96,25 @@ export async function POST(req) {
 
   const invoices = (Array.isArray(data.invoices) ? data.invoices : [])
     .filter((i) => i.personId === student.id)
-    .sort((a, b) => (a.due || '').localeCompare(b.due || ''));
+    .sort((a, b) => (a.due || '').localeCompare(b.due || '') || a.id - b.id);
   const payments = Array.isArray(data.payments) ? data.payments : [];
-  const paidOf = (invId) => payments.filter((p) => p.invoiceId === invId).reduce((s, p) => s + Number(p.amount || 0), 0);
+  const invIds = new Set(invoices.map((i) => i.id));
   const total = invoices.reduce((s, i) => s + Number(i.amount || 0), 0);
-  const paid = invoices.reduce((s, i) => s + paidOf(i.id), 0);
-  const next = invoices.find((i) => Number(i.amount || 0) - paidOf(i.id) > 0);
+  const paid = payments.filter((pay) => invIds.has(pay.invoiceId))
+    .reduce((s, pay) => s + Number(pay.amount || 0), 0);
+  // Payment allocation waterfall (same as admin app): payments pooled and
+  // applied oldest instalment first; excess on an early instalment covers
+  // the next ones. No negative balance; overpay beyond total = credit.
+  let pool = paid;
+  const allocated = invoices.map((inv) => {
+    const amt = Number(inv.amount || 0);
+    const alloc = Math.max(0, Math.min(amt, pool));
+    pool -= alloc;
+    return { inv, balance: Math.max(0, amt - alloc) };
+  });
+  const nextAlloc = allocated.find((a) => a.balance > 0) || null;
+  const next = nextAlloc ? nextAlloc.inv : null;
+  const credit = Math.max(0, paid - total);
 
   let present = 0, marked = 0;
   (Array.isArray(data.attendance) ? data.attendance : []).forEach((day) => {
@@ -120,7 +133,8 @@ export async function POST(req) {
       totalFees: total,
       paid,
       remaining: Math.max(0, total - paid),
-      nextDue: next ? { date: next.due || '', amount: Number(next.amount || 0) - paidOf(next.id) } : null,
+      advanceCredit: credit,
+      nextDue: next ? { date: next.due || '', amount: nextAlloc.balance } : null,
       attendancePercent: marked ? Math.round((present / marked) * 100) : null,
       attendanceMarkedDays: marked,
     },

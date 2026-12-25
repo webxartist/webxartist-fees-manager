@@ -153,9 +153,39 @@ export default function Home() {
   }, [data]);
 
   const person = (id) => data.people.find((p) => p.id === id) || {};
-  const paidOf = (invId) => data.payments.filter((p) => p.invoiceId === invId).reduce((s, p) => s + Number(p.amount || 0), 0);
+  // Payment allocation waterfall (single source of truth for ALL balances):
+  // a person's payments are pooled and applied to their invoices oldest
+  // first (due date, then id). Excess paid on an early instalment
+  // automatically covers the next instalments, so no invoice balance is
+  // ever negative and dashboard / category / profile / Collect Now /
+  // invoice list / WhatsApp / CSV all show the same net numbers.
+  // paidOf(invId) = amount allocated to that invoice (0..invoice amount).
+  const allocByInvoice = (() => {
+    const map = {};
+    const byPerson = new Map();
+    data.invoices.forEach((inv) => {
+      if (!byPerson.has(inv.personId)) byPerson.set(inv.personId, []);
+      byPerson.get(inv.personId).push(inv);
+    });
+    byPerson.forEach((invs) => {
+      const sorted = [...invs].sort((a, b) => (a.due || '').localeCompare(b.due || '') || a.id - b.id);
+      const invIds = new Set(sorted.map((i) => i.id));
+      let pool = data.payments
+        .filter((pay) => invIds.has(pay.invoiceId))
+        .reduce((sum, pay) => sum + Number(pay.amount || 0), 0);
+      sorted.forEach((inv) => {
+        const amt = Number(inv.amount || 0);
+        const allocated = Math.max(0, Math.min(amt, pool));
+        map[inv.id] = allocated;
+        pool -= allocated;
+      });
+    });
+    return map;
+  })();
+  const paidOf = (invId) => allocByInvoice[invId] || 0;
+  const balanceOfInv = (inv) => Math.max(0, Number(inv.amount || 0) - paidOf(inv.id));
   const statusOf = (inv) => {
-    const bal = inv.amount - paidOf(inv.id);
+    const bal = balanceOfInv(inv);
     if (bal <= 0) return 'paid';
     if (inv.due < todayISO()) return 'overdue';
     return 'unpaid';
@@ -164,11 +194,12 @@ export default function Home() {
   const personStats = (pid) => {
     const invs = data.invoices.filter((i) => i.personId === pid).sort((a, b) => a.due.localeCompare(b.due) || a.id - b.id);
     const total = invs.reduce((s, i) => s + Number(i.amount || 0), 0);
-    const paid = invs.reduce((s, i) => s + paidOf(i.id), 0);
-    const remaining = total - paid;
-    const next = invs.find((i) => i.amount - paidOf(i.id) > 0) || null;
     const payments = data.payments.filter((pay) => invs.some((i) => i.id === pay.invoiceId)).sort((a, b) => b.id - a.id);
-    return { invs, total, paid, remaining, next, payments, pct: total > 0 ? Math.min(100, Math.round((paid / total) * 100)) : 0 };
+    const paid = payments.reduce((s, pay) => s + Number(pay.amount || 0), 0);
+    const remaining = Math.max(0, total - paid);
+    const credit = Math.max(0, paid - total);
+    const next = invs.find((i) => balanceOfInv(i) > 0) || null;
+    return { invs, total, paid, remaining, credit, advance: credit, next, nextBalance: next ? balanceOfInv(next) : 0, payments, pct: total > 0 ? Math.min(100, Math.round((paid / total) * 100)) : 0 };
   };
   const openProfile = (pid) => { setProfileId(pid); setDoc(null); setMenuOpen(false); if (typeof window !== 'undefined') window.scrollTo({ top: 0 }); };
 
@@ -177,7 +208,7 @@ export default function Home() {
     const overduePeople = new Set();
     const month = todayISO().slice(0, 7);
     data.invoices.forEach((inv) => {
-      const bal = inv.amount - paidOf(inv.id);
+      const bal = balanceOfInv(inv);
       if (bal > 0) {
         if (person(inv.personId).kind === 'client') agencyDue += bal; else instDue += bal;
         if (inv.due < todayISO()) overduePeople.add(inv.personId);
@@ -187,7 +218,7 @@ export default function Home() {
     const invPerson = {};
     data.invoices.forEach((inv) => { invPerson[inv.id] = inv.personId; });
     data.payments.forEach((p) => {
-      if (p.date && p.date.slice(0, 7) === month) {
+      if (p.date && p.date.slice(0, 7) === month && p.date <= todayISO()) {
         collected += Number(p.amount || 0);
         if (person(invPerson[p.invoiceId]).kind === 'client') agencyCollected += Number(p.amount || 0); else instCollected += Number(p.amount || 0);
       }
@@ -208,11 +239,10 @@ export default function Home() {
   // shows how many months are pending, the pending amount and the total
   // outstanding. Sorted by each person's oldest unpaid due date.
   const collectNow = (() => {
-    const now = new Date();
-    const today = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+    const today = todayISO();
     const byPerson = new Map();
     data.invoices
-      .filter((inv) => inv.amount - paidOf(inv.id) > 0)
+      .filter((inv) => balanceOfInv(inv) > 0)
       .sort((a, b) => (a.due || '').localeCompare(b.due || '') || a.id - b.id)
       .forEach((inv) => {
         if (!byPerson.has(inv.personId)) byPerson.set(inv.personId, []);
@@ -220,7 +250,7 @@ export default function Home() {
       });
     return [...byPerson.entries()].map(([personId, unpaid]) => {
       const pending = unpaid.filter((inv) => inv.due && inv.due <= today);
-      const balanceOf = (inv) => inv.amount - paidOf(inv.id);
+      const balanceOf = balanceOfInv;
       return {
         personId,
         oldest: unpaid[0],
@@ -237,13 +267,12 @@ export default function Home() {
     const p = person(inv.personId);
     const st = personStats(inv.personId);
     const totalRemaining = Math.max(0, st.remaining);
-    const unpaid = st.invs.filter((i) => i.amount - paidOf(i.id) > 0);
+    const unpaid = st.invs.filter((i) => balanceOfInv(i) > 0);
     const isClient = p.kind === 'client';
     const monthlyBilling = !isClient || billingType(p) === 'Monthly';
-    const now = new Date();
-    const today = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+    const today = todayISO();
     const overdue = unpaid.filter((i) => i.due && i.due <= today);
-    const overdueAmount = overdue.reduce((sum, i) => sum + (i.amount - paidOf(i.id)), 0);
+    const overdueAmount = overdue.reduce((sum, i) => sum + balanceOfInv(i), 0);
     const next = unpaid[0] || inv;
 
     // Remaining months: number of unpaid instalments if the fees were split
@@ -282,7 +311,7 @@ export default function Home() {
       if (overdue.length > 0) {
         lines.push(`Payment Pending: ${overdue.length} ${overdue.length === 1 ? 'month' : 'months'} (${inr(overdueAmount)})`);
       } else {
-        lines.push(`Due Amount: ${inr(next.amount - paidOf(next.id))}`);
+        lines.push(`Due Amount: ${inr(balanceOfInv(next))}`);
       }
       lines.push(`Total Outstanding: ${inr(totalRemaining)}`);
       lines.push(`Monthly Amount: ${inr(monthlyAmount)}`);
@@ -299,7 +328,7 @@ export default function Home() {
     }
     if (data.settings.upiId) {
       lines.push(`Pay via UPI: ${data.settings.upiId}`);
-      lines.push(`UPI Payment Link: ${upiPayLink(data.settings.upiId, overdueAmount > 0 ? overdueAmount : (next.amount - paidOf(next.id)))}`);
+      lines.push(`UPI Payment Link: ${upiPayLink(data.settings.upiId, overdueAmount > 0 ? overdueAmount : balanceOfInv(next))}`);
     }
     lines.push(overdue.length > 0 ? 'Please clear the pending payment at the earliest. Thank you!' : 'Please pay by the due date. Thank you!');
     const msg = lines.join('\n');
@@ -322,10 +351,13 @@ export default function Home() {
   }
 
   function exportCSV() {
-    const rows = [['Invoice', 'Name', 'Type', 'Category', 'Student Status', 'Course Duration (months)', 'Title', 'Amount', 'Paid', 'Balance', 'Due Date', 'Status']];
+    const rows = [['Invoice', 'Name', 'Type', 'Category', 'Student Status', 'Course Duration (months)', 'Title', 'Amount', 'Paid (allocated)', 'Balance', 'Advance/Credit', 'Due Date', 'Status']];
+    const creditShown = new Set();
     data.invoices.filter((inv) => !section || (section === 'agency') === (person(inv.personId).kind === 'client')).forEach((inv) => {
       const p = person(inv.personId);
-      rows.push([inv.number, p.name || '', p.kind || '', p.kind === 'client' ? inferClientCategory(p) + ' / ' + billingType(p) : inferCategory(p), studentStatus(p), p.kind === 'client' ? '' : (durationMonths(p) || ''), inv.title, inv.amount, paidOf(inv.id), inv.amount - paidOf(inv.id), inv.due, statusOf(inv)]);
+      const credit = creditShown.has(inv.personId) ? 0 : personStats(inv.personId).credit;
+      creditShown.add(inv.personId);
+      rows.push([inv.number, p.name || '', p.kind || '', p.kind === 'client' ? inferClientCategory(p) + ' / ' + billingType(p) : inferCategory(p), studentStatus(p), p.kind === 'client' ? '' : (durationMonths(p) || ''), inv.title, inv.amount, paidOf(inv.id), balanceOfInv(inv), credit, inv.due, statusOf(inv)]);
     });
     const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
     const a = document.createElement('a');
@@ -343,6 +375,14 @@ export default function Home() {
   const sectionCollectNow = collectNow.filter((row) => inSection(row.personId));
   const sectionInvoices = data.invoices.filter((inv) => inSection(inv.personId));
   const sectionPayments = data.payments.filter((pay) => { const inv = data.invoices.find((i) => i.id === pay.invoiceId); return inv && inSection(inv.personId); });
+  // Delete ONE payment/receipt (e.g. duplicate or wrong entry). Only that
+  // payment is removed; all totals/balances recalc automatically because
+  // payments are pooled per person and applied waterfall-style to invoices.
+  const deletePayment = (pay, name) => {
+    if (window.confirm(`Delete payment of ${name}?\n\nReceipt: ${pay.receipt}\nAmount: ${inr(pay.amount)}\nDate: ${fmtDate(pay.date)}\n\nOnly this payment will be removed. Balance will update automatically.`)) {
+      setData((d) => ({ ...d, payments: d.payments.filter((x) => x.id !== pay.id) }));
+    }
+  };
   const openSection = (sec) => { setSection(sec); setTab('dashboard'); setMenuOpen(false); setDoc(null); setProfileId(null); setSelectedCategory(null); setSelectedClientCategory(null); if (typeof window !== 'undefined') window.scrollTo({ top: 0 }); };
   const goHome = () => { setSection(null); setTab('dashboard'); setMenuOpen(false); setDoc(null); setProfileId(null); setSelectedCategory(null); setSelectedClientCategory(null); };
   const studentsCount = data.people.filter((x) => x.kind !== 'client').length;
@@ -437,6 +477,8 @@ export default function Home() {
             onPay={(inv) => setModal({ type: 'payment', inv })}
             onDoc={(inv) => setDoc({ type: 'invoice', inv })}
             onReceipt={(pay, inv) => setDoc({ type: 'receipt', pay, inv })}
+            onDeletePayment={(pay) => deletePayment(pay, person(profileId).name)}
+            onEditPayment={(pay) => setModal({ type: 'editPayment', pay, personName: person(profileId).name })}
             onEdit={() => setModal({ type: 'editPerson', personId: profileId })}
             onCertificate={() => { setCertPreset(person(profileId)); setProfileId(null); setTab('certificates'); }}
             upiId={data.settings.upiId || ''}
@@ -495,7 +537,7 @@ export default function Home() {
                   const inv = data.invoices.find((i) => i.id === p.invoiceId) || {};
                   return (<tr key={p.id}><td data-label="Receipt"><b>{p.receipt}</b></td><td data-label="Name"><span><button type="button" className="name-link" onClick={() => openProfile(inv.personId)}>{person(inv.personId).name}</button><span className="sub" style={{ display: 'block' }}>{inv.title}</span></span></td>
                     <td data-label="Amount"><b>{inr(p.amount)}</b></td><td data-label="Date">{fmtDate(p.date)}</td>
-                    <td data-label="Actions" className="cell-actions"><div className="actions"><button className="btn small ghost" onClick={() => setDoc({ type: 'receipt', pay: p, inv })}>View Receipt</button></div></td></tr>);
+                    <td data-label="Actions" className="cell-actions"><div className="actions"><button className="btn small ghost" onClick={() => setDoc({ type: 'receipt', pay: p, inv })}>View Receipt</button><button className="btn small ghost" onClick={() => setModal({ type: 'editPayment', pay: p, personName: person(inv.personId).name })}>Edit</button><button className="btn small ghost red" onClick={() => deletePayment(p, person(inv.personId).name)}>Delete</button></div></td></tr>);
                 })}</tbody></table></div>
             )}
           </>
@@ -593,13 +635,17 @@ export default function Home() {
               setData((d) => ({ ...d, expenses: [...(Array.isArray(d.expenses) ? d.expenses : []), { ...exp, id: Date.now() }] }));
               setModal(null);
             }} />}
-            {modal.type === 'payment' && <PaymentForm inv={modal.inv} person={person(modal.inv.personId)} balance={modal.inv.amount - paidOf(modal.inv.id)} close={() => setModal(null)} save={(amt, method) => {
+            {modal.type === 'payment' && <PaymentForm inv={modal.inv} person={person(modal.inv.personId)} balance={personStats(modal.inv.personId).remaining} close={() => setModal(null)} save={(amt, method) => {
               setData((d) => ({
                 ...d,
                 payments: [...d.payments, { id: d.counters.payment, invoiceId: modal.inv.id, receipt: 'WXA-RCT-' + String(d.counters.rctNo).padStart(4, '0'), amount: amt, date: todayISO(), method }],
                 counters: { ...d.counters, payment: d.counters.payment + 1, rctNo: d.counters.rctNo + 1 },
               }));
               setModal(null); if (!profileId) setTab('payments');
+            }} />}
+            {modal.type === 'editPayment' && <EditPaymentForm pay={modal.pay} personName={modal.personName} close={() => setModal(null)} save={(amt, date, method) => {
+              setData((d) => ({ ...d, payments: d.payments.map((x) => x.id === modal.pay.id ? { ...x, amount: amt, date, method } : x) }));
+              setModal(null);
             }} />}
           </div>
         </div>
@@ -758,7 +804,7 @@ function Expenses({ data, setData, onAdd, scope }) {
   const monthList = all.filter((e) => e.date && e.date.slice(0, 7) === month);
   const monthTotal = monthList.reduce((s, e) => s + Number(e.amount || 0), 0);
   const invPerson = {}; data.invoices.forEach((inv) => { invPerson[inv.id] = inv.personId; });
-  const collected = data.payments.filter((p) => p.date && p.date.slice(0, 7) === month && (!scope || ((data.people.find((x) => x.id === invPerson[p.invoiceId]) || {}).kind === 'client') === (scope === 'Agency'))).reduce((s, p) => s + Number(p.amount || 0), 0);
+  const collected = data.payments.filter((p) => p.date && p.date.slice(0, 7) === month && p.date <= todayISO() && (!scope || ((data.people.find((x) => x.id === invPerson[p.invoiceId]) || {}).kind === 'client') === (scope === 'Agency'))).reduce((s, p) => s + Number(p.amount || 0), 0);
   return (
     <>
       <div className="row between">
@@ -927,7 +973,7 @@ function InvoiceTable({ list, person, paidOf, statusOf, waLink, onPay, onDoc, em
       <tbody>
         {list.map((inv) => {
           const p = person(inv.personId);
-          const bal = inv.amount - paidOf(inv.id);
+          const bal = Math.max(0, inv.amount - paidOf(inv.id));
           const st = statusOf(inv);
           return (
             <tr key={inv.id}>
@@ -1049,7 +1095,7 @@ function PeopleList({ kind, data, personStats, onAdd, onInvoice, onProfile, sele
                 </div>
                 <div className="progress" aria-label={`${st.pct}% paid`}><i style={{ width: st.pct + '%' }} /></div>
                 <div className="row between profile-foot">
-                  <span className="sub">{st.pct}% paid{st.next ? ` · Next due ${fmtDate(st.next.due)}` : st.total > 0 ? ' · Fully paid ✓' : ' · No invoice yet'}</span>
+                  <span className="sub">{st.pct}% paid{st.credit > 0 ? ' · Advance ' + inr(st.credit) : st.next ? ` · Next due ${fmtDate(st.next.due)}` : st.total > 0 ? ' · Fully paid ✓' : ' · No invoice yet'}</span>
                   <button className="btn small navy" onClick={(e) => { e.stopPropagation(); onInvoice(p); }}>+ New Invoice</button>
                 </div>
               </article>
@@ -1061,7 +1107,7 @@ function PeopleList({ kind, data, personStats, onAdd, onInvoice, onProfile, sele
   );
 }
 
-function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay, onDoc, onReceipt, onToggleStatus, onEdit, onCertificate, upiId, onAskReview }) {
+function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay, onDoc, onReceipt, onDeletePayment, onEditPayment, onToggleStatus, onEdit, onCertificate, upiId, onAskReview }) {
   const isStudent = p.kind !== 'client';
   return (
     <>
@@ -1089,8 +1135,8 @@ function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay
       <div className="cards">
         <div className="card"><div className="k">Total {isStudent ? 'Fees' : 'Billed'}</div><div className="v">{inr(st.total)}</div><div className="s">{st.invs.length} invoice(s)</div></div>
         <div className="card"><div className="k">Paid</div><div className="v green">{inr(st.paid)}</div><div className="s">{st.pct}% of total</div></div>
-        <div className="card"><div className="k">Remaining</div><div className={'v ' + (st.remaining > 0 ? 'red' : 'green')}>{inr(st.remaining)}</div><div className="s">{st.remaining > 0 ? 'Balance to collect' : 'Fully paid ✓'}</div></div>
-        <div className="card"><div className="k">Next Instalment</div><div className="v" style={{ fontSize: 'clamp(19px,4vw,24px)' }}>{st.next ? fmtDate(st.next.due) : '—'}</div><div className="s">{st.next ? inr(st.next.amount - paidOf(st.next.id)) + ' · ' + st.next.number : 'Nothing due'}</div></div>
+        <div className="card"><div className="k">Remaining</div><div className={'v ' + (st.remaining > 0 ? 'red' : 'green')}>{inr(st.remaining)}</div><div className="s">{st.remaining > 0 ? 'Balance to collect' : st.credit > 0 ? 'Advance / credit ' + inr(st.credit) : 'Fully paid ✓'}</div></div>
+        <div className="card"><div className="k">Next Instalment</div><div className="v" style={{ fontSize: 'clamp(19px,4vw,24px)' }}>{st.next ? fmtDate(st.next.due) : '—'}</div><div className="s">{st.next ? inr(Math.max(0, st.next.amount - paidOf(st.next.id))) + ' · ' + st.next.number : 'Nothing due'}</div></div>
       </div>
       <div className="progress-wrap">
         <div className="row between"><b>Payment progress</b><span>{st.pct}% paid</span></div>
@@ -1101,7 +1147,7 @@ function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay
         <div className="table-wrap"><table className="table">
           <thead><tr><th>Invoice</th><th>Due Date</th><th>Amount</th><th>Paid</th><th>Balance</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>{st.invs.map((inv) => {
-            const paid = paidOf(inv.id); const bal = inv.amount - paid; const status = statusOf(inv);
+            const paid = paidOf(inv.id); const bal = Math.max(0, inv.amount - paid); const status = statusOf(inv);
             return (
               <tr key={inv.id}>
                 <td data-label="Invoice"><span><b>{inv.number}</b><span className="sub" style={{ display: 'block' }}>{inv.title}</span></span></td>
@@ -1133,7 +1179,7 @@ function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay
                 <td data-label="Amount"><b>{inr(pay.amount)}</b></td>
                 <td data-label="Date">{fmtDate(pay.date)}</td>
                 <td data-label="Method">{pay.method || '—'}</td>
-                <td data-label="Actions" className="cell-actions"><div className="actions"><button className="btn small ghost" onClick={() => onReceipt(pay, inv)}>View Receipt</button></div></td>
+                <td data-label="Actions" className="cell-actions"><div className="actions"><button className="btn small ghost" onClick={() => onReceipt(pay, inv)}>View Receipt</button>{onEditPayment && <button className="btn small ghost" onClick={() => onEditPayment(pay)}>Edit</button>}{onDeletePayment && <button className="btn small ghost red" onClick={() => onDeletePayment(pay)}>Delete</button>}</div></td>
               </tr>
             );
           })}</tbody>
@@ -1231,7 +1277,7 @@ function PaymentForm({ inv, person, balance, save, close }) {
   return (
     <form onSubmit={(e) => { e.preventDefault(); const a = Math.round(Number(amt)); if (!(a > 0) || a > balance) { window.alert('Amount must be between Rs. 1 and the balance ' + inr(balance) + '. Overpayment is not allowed.'); return; } save(a, method); }}>
       <h3>Collect Payment</h3>
-      <p style={{ color: '#64748b', marginTop: 6 }}>{person.name} · {inv.number} · Balance {inr(balance)}</p>
+      <p style={{ color: '#64748b', marginTop: 6 }}>{person.name} · {inv.number} · Total balance {inr(balance)} (extra amount next instalments mein adjust ho jayega)</p>
       <label>Amount (Rs.) *</label><input required type="number" inputMode="numeric" min="1" max={balance} value={amt} onChange={(e) => setAmt(e.target.value)} />
       <label>Method</label>
       <select value={method} onChange={(e) => setMethod(e.target.value)}>
@@ -1239,6 +1285,28 @@ function PaymentForm({ inv, person, balance, save, close }) {
       </select>
       <div className="form-actions">
         <button className="btn" type="submit">Record &amp; Make Receipt</button>
+        <button className="btn ghost" type="button" onClick={close}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function EditPaymentForm({ pay, personName, save, close }) {
+  const [amt, setAmt] = useState(pay.amount);
+  const [date, setDate] = useState(pay.date || todayISO());
+  const [method, setMethod] = useState(pay.method || 'Cash');
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); const a = Math.round(Number(amt)); if (!(a > 0)) { window.alert('Amount must be at least Rs. 1.'); return; } if (!date) { window.alert('Please select the payment date.'); return; } save(a, date, method); }}>
+      <h3>Edit Payment</h3>
+      <p style={{ color: '#64748b', marginTop: 6 }}>{personName} · {pay.receipt} · Balance will update automatically.</p>
+      <label>Amount (Rs.) *</label><input required type="number" inputMode="numeric" min="1" value={amt} onChange={(e) => setAmt(e.target.value)} />
+      <label>Payment Date *</label><input required type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+      <label>Method</label>
+      <select value={method} onChange={(e) => setMethod(e.target.value)}>
+        <option>Cash</option><option>UPI</option><option>Bank Transfer</option><option>Card</option><option>Other</option>
+      </select>
+      <div className="form-actions">
+        <button className="btn" type="submit">Save Changes</button>
         <button className="btn ghost" type="button" onClick={close}>Cancel</button>
       </div>
     </form>
@@ -1282,7 +1350,7 @@ function Document({ doc, data, person, paidOf, statusOf, back }) {
   const inv = doc.inv;
   const p = person(inv.personId);
   const paid = paidOf(inv.id);
-  const bal = inv.amount - paid;
+  const bal = Math.max(0, inv.amount - paid);
   return (
     <>
       <div className="row no-print" style={{ marginBottom: 16 }}>

@@ -89,7 +89,7 @@ export default function StudentPortalPage() {
                 <div className="card"><div className="k">Paid</div><div className="v" style={{ color: '#0a7d42' }}>{inr(student.paid)}</div></div>
                 <div className="card"><div className="k">Remaining</div>
                   <div className="v" style={{ color: student.remaining > 0 ? '#c62828' : '#0a7d42' }}>{inr(student.remaining)}</div>
-                  <div className="s">{student.remaining > 0 ? 'Balance to pay' : 'Fully paid ✓'}</div></div>
+                  <div className="s">{student.remaining > 0 ? 'Balance to pay' : student.advanceCredit > 0 ? 'Advance / credit ' + inr(student.advanceCredit) : 'Fully paid ✓'}</div></div>
                 <div className="card"><div className="k">Next Due</div>
                   <div className="v" style={{ fontSize: 'clamp(19px,4vw,24px)' }}>{student.nextDue ? fmtDate(student.nextDue.date) : '—'}</div>
                   <div className="s">{student.nextDue ? inr(student.nextDue.amount) : 'Nothing due'}</div></div>

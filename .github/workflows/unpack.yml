@@ -1,0 +1,26 @@
+name: Unpack fees app zip
+on:
+  push:
+    paths:
+      - 'webxartist-fees-manager.zip'
+      - '.github/workflows/unpack.yml'
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack zip over repo
+        run: |
+          unzip -o webxartist-fees-manager.zip -d .
+          rm -f webxartist-fees-manager.zip .github/workflows/unpack.yml
+          rmdir .github/workflows .github 2>/dev/null || true
+      - name: Commit unpacked app
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "Deploy fees app waterfall + delete/edit payment (unpack zip)"
+          git push

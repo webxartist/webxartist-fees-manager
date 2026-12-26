@@ -883,9 +883,6 @@ function Enquiries({ data, setData, onAdd, onConvert, askConfirm }) {
 function EnquiryForm({ save, close }) {
   const [f, setF] = useState({ name: '', phone: '', course: '', date: todayISO(), status: 'New', note: '', followUpDate: todayISO() });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
-  const feeTotal = Math.round(Number(f.totalFees) || 0);
-  const feeCount = Math.min(60, Math.max(0, Math.round(Number(f.instalmentCount) || 0)));
-  const feeSplit = kind === 'student' && feeTotal > 0 && feeCount >= 1 ? splitInstalments(feeTotal, feeCount) : [];
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (f.name.trim()) save({ ...f, name: f.name.trim() }); }}>
       <h3>Add Enquiry</h3>
@@ -1347,6 +1344,9 @@ function PersonForm({ kind, save, close, categories = DEFAULT_CATEGORIES, preset
     status: 'Active', billingType: 'One-Time',
   });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const feeTotal = Math.round(Number(f.totalFees) || 0);
+  const feeCount = Math.min(60, Math.max(0, Math.round(Number(f.instalmentCount) || 0)));
+  const feeSplit = kind === 'student' && feeTotal > 0 && feeCount >= 1 ? splitInstalments(feeTotal, feeCount) : [];
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (!f.name.trim()) return; const payload = { ...f, name: f.name.trim(), phone: (f.phone || '').trim(), studentId: (f.studentId || '').trim(), course: (f.course || '').trim(), batch: (f.batch || '').trim(), address: (f.address || '').trim() }; if (kind === 'student') { const n = Math.round(Number(f.durationMonths)); if (Number.isFinite(n) && n > 0) payload.durationMonths = n; else delete payload.durationMonths; const tf = Math.round(Number(f.totalFees)); const ic = Math.min(60, Math.round(Number(f.instalmentCount))); if (tf > 0 && !(ic >= 1)) { window.alert('Please enter Number of Instalments (e.g. 2, 3, 5 or 6) for the total fees.'); return; } if (ic >= 1 && !(tf > 0)) { window.alert('Please enter Total Fees for the instalments.'); return; } payload.totalFees = tf > 0 ? tf : 0; if (ic >= 1) payload.instalmentCount = ic; else delete payload.instalmentCount; } else { delete payload.durationMonths; delete payload.totalFees; delete payload.instalmentCount; } save(payload); }}>
       <h3>{editing ? 'Edit' : 'Add'} {kind === 'student' ? 'Student' : 'Client'}{editing ? ' Profile' : ''}</h3>

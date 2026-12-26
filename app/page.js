@@ -97,6 +97,11 @@ export default function Home() {
   const [selectedCategory, setSelectedCategory] = useState(null);
   const [selectedClientCategory, setSelectedClientCategory] = useState(null);
   const [certPreset, setCertPreset] = useState(null);
+  // In-app confirmation modal (replaces window.confirm, which browser
+  // automation auto-cancels). askConfirm(message, action) shows the same
+  // wording with Delete / Cancel buttons; action runs only on Delete.
+  const [confirmBox, setConfirmBox] = useState(null);
+  const askConfirm = (message, action) => setConfirmBox({ message, action });
 
   const [mode, setMode] = useState('sample');
   const [authed, setAuthed] = useState(null); // null = checking, false = login screen, true = app
@@ -379,9 +384,8 @@ export default function Home() {
   // payment is removed; all totals/balances recalc automatically because
   // payments are pooled per person and applied waterfall-style to invoices.
   const deletePayment = (pay, name) => {
-    if (window.confirm(`Delete payment of ${name}?\n\nReceipt: ${pay.receipt}\nAmount: ${inr(pay.amount)}\nDate: ${fmtDate(pay.date)}\n\nOnly this payment will be removed. Balance will update automatically.`)) {
-      setData((d) => ({ ...d, payments: d.payments.filter((x) => x.id !== pay.id) }));
-    }
+    askConfirm(`Delete payment of ${name}?\n\nReceipt: ${pay.receipt}\nAmount: ${inr(pay.amount)}\nDate: ${fmtDate(pay.date)}\n\nOnly this payment will be removed. Balance will update automatically.`,
+      () => setData((d) => ({ ...d, payments: d.payments.filter((x) => x.id !== pay.id) })));
   };
   const openSection = (sec) => { setSection(sec); setTab('dashboard'); setMenuOpen(false); setDoc(null); setProfileId(null); setSelectedCategory(null); setSelectedClientCategory(null); if (typeof window !== 'undefined') window.scrollTo({ top: 0 }); };
   const goHome = () => { setSection(null); setTab('dashboard'); setMenuOpen(false); setDoc(null); setProfileId(null); setSelectedCategory(null); setSelectedClientCategory(null); };
@@ -542,7 +546,7 @@ export default function Home() {
             )}
           </>
         ) : tab === 'enquiries' ? (
-          <Enquiries data={data} setData={setData} onAdd={() => setModal({ type: 'enquiry' })}
+          <Enquiries data={data} setData={setData} askConfirm={askConfirm} onAdd={() => setModal({ type: 'enquiry' })}
             onConvert={(e) => setModal({
               type: 'person', kind: 'student', enquiryId: e.id,
               preset: {
@@ -553,16 +557,16 @@ export default function Home() {
               },
             })} />
         ) : tab === 'projects' ? (
-          <Projects data={data} setData={setData} />
+          <Projects data={data} setData={setData} askConfirm={askConfirm} />
         ) : tab === 'quotations' ? (
-          <Quotations data={data} setData={setData} onPrint={(quote) => setDoc({ type: 'quotation', quote })} />
+          <Quotations data={data} setData={setData} askConfirm={askConfirm} onPrint={(quote) => setDoc({ type: 'quotation', quote })} />
         ) : tab === 'reports' ? (
-          <Reports data={data} setData={setData} onPrint={(report) => setDoc({ type: 'report', report })} />
+          <Reports data={data} setData={setData} askConfirm={askConfirm} onPrint={(report) => setDoc({ type: 'report', report })} />
         ) : tab === 'certificates' ? (
-          <Certificates data={data} setData={setData} preset={certPreset} clearPreset={() => setCertPreset(null)}
+          <Certificates data={data} setData={setData} askConfirm={askConfirm} preset={certPreset} clearPreset={() => setCertPreset(null)}
             onPrint={(cert) => setDoc({ type: 'certificate', cert })} />
         ) : tab === 'expenses' ? (
-          <Expenses data={data} setData={setData} scope={isAgency ? 'Agency' : 'Institute'} onAdd={() => setModal({ type: 'expense' })} />
+          <Expenses data={data} setData={setData} askConfirm={askConfirm} scope={isAgency ? 'Agency' : 'Institute'} onAdd={() => setModal({ type: 'expense' })} />
         ) : tab === 'attendance' ? (
           <Attendance data={data} setData={setData} />
         ) : (
@@ -650,6 +654,19 @@ export default function Home() {
           </div>
         </div>
       )}
+
+      {confirmBox && (
+        <div className="modal-bg" style={{ zIndex: 200 }} onClick={() => setConfirmBox(null)}>
+          <div className="modal" role="alertdialog" aria-modal="true" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 420 }}>
+            <p style={{ whiteSpace: 'pre-line', marginTop: 0, lineHeight: 1.55 }}>{confirmBox.message}</p>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+              <button className="btn ghost" onClick={() => setConfirmBox(null)}>Cancel</button>
+              <button className="btn" style={{ background: '#c62828', borderColor: '#c62828', color: '#fff' }}
+                onClick={() => { const action = confirmBox.action; setConfirmBox(null); if (action) action(); }}>Delete</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -660,7 +677,7 @@ const EXPENSE_CATEGORIES = ['Institute', 'Agency', 'Other'];
 
 const ADMISSION_FORM_LINK = 'https://fees.webxartist.com/admission';
 
-function Enquiries({ data, setData, onAdd, onConvert }) {
+function Enquiries({ data, setData, onAdd, onConvert, askConfirm }) {
   const [filter, setFilter] = useState('All');
   const [copied, setCopied] = useState(false);
   const today = todayISO();
@@ -732,7 +749,7 @@ function Enquiries({ data, setData, onAdd, onConvert }) {
             {e.phone && <a className="btn small navy" href={wa(e)} target="_blank" rel="noreferrer">WhatsApp Follow-up</a>}
             {active(e) && <button className="btn small ghost" onClick={() => update(e.id, { lastContacted: today, followUpDate: '', status: e.status === 'New' ? 'Follow-up' : e.status })}>Mark Contacted</button>}
             {onConvert && !e.convertedStudentId && <button className="btn small" onClick={() => onConvert(e)}>Convert to Student</button>}
-            <button className="btn small ghost" onClick={() => { if (window.confirm(`Delete enquiry of ${e.name}?`)) setData((d) => ({ ...d, enquiries: (d.enquiries || []).filter((x) => x.id !== e.id) })); }}>Delete</button>
+            <button className="btn small ghost" onClick={() => askConfirm(`Delete enquiry of ${e.name}?`, () => setData((d) => ({ ...d, enquiries: (d.enquiries || []).filter((x) => x.id !== e.id) })))}>Delete</button>
           </div></td>
         </tr>
       ))}</tbody>
@@ -797,7 +814,7 @@ function EnquiryForm({ save, close }) {
   );
 }
 
-function Expenses({ data, setData, onAdd, scope }) {
+function Expenses({ data, setData, onAdd, scope, askConfirm }) {
   const month = todayISO().slice(0, 7);
   const scopeCats = scope ? [scope, 'Other'] : EXPENSE_CATEGORIES;
   const all = [...(Array.isArray(data.expenses) ? data.expenses : [])].filter((e) => scopeCats.includes(e.category)).sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.id - a.id);
@@ -828,7 +845,7 @@ function Expenses({ data, setData, onAdd, scope }) {
               <td data-label="Amount"><b>{inr(e.amount)}</b></td>
               <td data-label="Date">{fmtDate(e.date)}</td>
               <td data-label="Actions" className="cell-actions"><div className="actions">
-                <button className="btn small ghost" onClick={() => { if (window.confirm(`Delete expense "${e.title}"?`)) setData((d) => ({ ...d, expenses: (d.expenses || []).filter((x) => x.id !== e.id) })); }}>Delete</button>
+                <button className="btn small ghost" onClick={() => askConfirm(`Delete expense "${e.title}"?`, () => setData((d) => ({ ...d, expenses: (d.expenses || []).filter((x) => x.id !== e.id) })))}>Delete</button>
               </div></td>
             </tr>
           ))}</tbody>
@@ -1394,7 +1411,7 @@ function Document({ doc, data, person, paidOf, statusOf, back }) {
 }
 
 // ---------- Certificate Generator (Institute) ----------
-function Certificates({ data, setData, preset, clearPreset, onPrint }) {
+function Certificates({ data, setData, preset, clearPreset, onPrint, askConfirm }) {
   const students = data.people.filter((x) => x.kind !== 'client');
   const issued = [...(Array.isArray(data.certificates) ? data.certificates : [])].sort((a, b) => b.id - a.id);
   const nextNo = (data.counters && data.counters.certNo) || (issued.length + 1);
@@ -1476,7 +1493,7 @@ function Certificates({ data, setData, preset, clearPreset, onPrint }) {
               <td data-label="Date">{fmtDate(c.date)}</td>
               <td data-label="Actions" className="cell-actions"><div className="actions">
                 <button className="btn small navy" onClick={() => onPrint(c)}>Reprint</button>
-                <button className="btn small ghost" onClick={() => { if (window.confirm(`Delete certificate ${c.number} of ${c.name}?`)) setData((d) => ({ ...d, certificates: (d.certificates || []).filter((x) => x.id !== c.id) })); }}>Delete</button>
+                <button className="btn small ghost" onClick={() => askConfirm(`Delete certificate ${c.number} of ${c.name}?`, () => setData((d) => ({ ...d, certificates: (d.certificates || []).filter((x) => x.id !== c.id) })))}>Delete</button>
               </div></td>
             </tr>
           ))}</tbody>
@@ -1571,7 +1588,7 @@ function TodaySummary({ isAgency, collectNow, data, onOpen }) {
 // ---------- Agency: Client Project Tracker ----------
 const PROJECT_STATUSES = ['Not Started', 'In Progress', 'Waiting Client', 'Completed'];
 
-function Projects({ data, setData }) {
+function Projects({ data, setData, askConfirm }) {
   const clients = data.people.filter((x) => x.kind === 'client');
   const list = [...(Array.isArray(data.projects) ? data.projects : [])]
     .sort((a, b) => (a.status === 'Completed') - (b.status === 'Completed') || (a.deadline || '9999').localeCompare(b.deadline || '9999'));
@@ -1653,7 +1670,7 @@ function Projects({ data, setData }) {
               <td data-label="Notes" style={{ whiteSpace: 'pre-line' }}>{pr.notes || '-'}</td>
               <td data-label="Actions" className="cell-actions"><div className="actions">
                 <button className="btn small ghost" onClick={() => { setEditId(pr.id); setF({ clientId: pr.clientId || '', clientName: pr.clientName || '', service: pr.service || '', startDate: pr.startDate || todayISO(), deadline: pr.deadline || '', status: pr.status || 'Not Started', progress: pr.progress || 0, notes: pr.notes || '' }); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Edit</button>
-                <button className="btn small ghost" onClick={() => { if (window.confirm(`Delete project of ${pr.clientName}?`)) setData((d) => ({ ...d, projects: (d.projects || []).filter((x) => x.id !== pr.id) })); }}>Delete</button>
+                <button className="btn small ghost" onClick={() => askConfirm(`Delete project of ${pr.clientName}?`, () => setData((d) => ({ ...d, projects: (d.projects || []).filter((x) => x.id !== pr.id) })))}>Delete</button>
               </div></td>
             </tr>
           ))}</tbody>
@@ -1676,7 +1693,7 @@ const QUOTE_PACKAGES = {
   custom: { label: 'Custom Package', amount: 0, items: [''] },
 };
 
-function Quotations({ data, setData, onPrint }) {
+function Quotations({ data, setData, onPrint, askConfirm }) {
   const issued = [...(Array.isArray(data.quotations) ? data.quotations : [])].sort((a, b) => b.id - a.id);
   const nextNo = (data.counters && data.counters.qtNo) || (issued.length + 1);
   const [f, setF] = useState({ business: '', phone: '', pkg: 'standard', amount: 14999, items: QUOTE_PACKAGES.standard.items.join('\n'), validityDays: 7, note: 'Domain and hosting charges are separate at actual cost.' });
@@ -1741,7 +1758,7 @@ function Quotations({ data, setData, onPrint }) {
               <td data-label="Date">{fmtDate(q.date)}</td>
               <td data-label="Actions" className="cell-actions"><div className="actions">
                 <button className="btn small navy" onClick={() => onPrint(q)}>View / Print</button>
-                <button className="btn small ghost" onClick={() => { if (window.confirm(`Delete quotation ${q.number}?`)) setData((d) => ({ ...d, quotations: (d.quotations || []).filter((x) => x.id !== q.id) })); }}>Delete</button>
+                <button className="btn small ghost" onClick={() => askConfirm(`Delete quotation ${q.number}?`, () => setData((d) => ({ ...d, quotations: (d.quotations || []).filter((x) => x.id !== q.id) })))}>Delete</button>
               </div></td>
             </tr>
           ))}</tbody>
@@ -1801,7 +1818,7 @@ function QuotationDocument({ quote, back }) {
 }
 
 // ---------- Agency: Monthly Client Report ----------
-function Reports({ data, setData, onPrint }) {
+function Reports({ data, setData, onPrint, askConfirm }) {
   const clients = data.people.filter((x) => x.kind === 'client');
   const issued = [...(Array.isArray(data.reports) ? data.reports : [])].sort((a, b) => b.id - a.id);
   const [f, setF] = useState({
@@ -1870,7 +1887,7 @@ function Reports({ data, setData, onPrint }) {
               <td data-label="Reviews">{r.reviewsAdded}</td>
               <td data-label="Actions" className="cell-actions"><div className="actions">
                 <button className="btn small navy" onClick={() => onPrint(r)}>View / Print</button>
-                <button className="btn small ghost" onClick={() => { if (window.confirm(`Delete report of ${r.clientName}?`)) setData((d) => ({ ...d, reports: (d.reports || []).filter((x) => x.id !== r.id) })); }}>Delete</button>
+                <button className="btn small ghost" onClick={() => askConfirm(`Delete report of ${r.clientName}?`, () => setData((d) => ({ ...d, reports: (d.reports || []).filter((x) => x.id !== r.id) })))}>Delete</button>
               </div></td>
             </tr>
           ))}</tbody>

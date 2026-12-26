@@ -1,0 +1,27 @@
+name: Unpack deploy zip
+on:
+  push:
+    paths:
+      - '.github/workflows/unpack.yml'
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack zip over repo
+        run: |
+          set -e
+          rm -rf /tmp/unpacked && mkdir -p /tmp/unpacked
+          unzip -q webxartist-fees-manager.zip -d /tmp/unpacked
+          if [ -d /tmp/unpacked/webxartist-fees-manager ]; then SRC=/tmp/unpacked/webxartist-fees-manager; else SRC=/tmp/unpacked; fi
+          ls -la "$SRC"
+          rsync -a --delete --exclude='.git/' --exclude='webxartist-fees-manager.zip' --exclude='.github/workflows/unpack.yml' "$SRC"/ ./
+          rm -f webxartist-fees-manager.zip .github/workflows/unpack.yml
+          rmdir .github/workflows .github 2>/dev/null || true
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Deploy instalment count and PDF share feature" || echo "Nothing to commit"
+          git push

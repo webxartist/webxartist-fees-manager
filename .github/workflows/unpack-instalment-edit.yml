@@ -1,0 +1,36 @@
+name: One-off unpack instalment edit
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/unpack-instalment-edit.yml']
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack zip and commit
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/unpack && mkdir -p /tmp/unpack
+          unzip -q webxartist-fees-manager.zip -d /tmp/unpack
+          src=/tmp/unpack
+          if [ ! -f "$src/package.json" ]; then
+            dirs=$(find "$src" -mindepth 1 -maxdepth 1 -type d | wc -l)
+            files=$(find "$src" -mindepth 1 -maxdepth 1 -type f | wc -l)
+            if [ "$dirs" -eq 1 ] && [ "$files" -eq 0 ]; then
+              src=$(find "$src" -mindepth 1 -maxdepth 1 -type d)
+            fi
+          fi
+          echo "Source: $src"
+          ls -la "$src"
+          cp -a "$src"/. .
+          rm -f webxartist-fees-manager.zip
+          rm -f .github/workflows/unpack-instalment-edit.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -m "Deploy instalment edit from uploaded zip"
+          git push

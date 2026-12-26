@@ -1,5 +1,5 @@
 import assert from 'node:assert';
-import { addMonthsISO, allocatePayments, balanceOf, currentBill, invoiceStatus, isValidISODate } from '../lib/billing.js';
+import { addMonthsISO, allocatePayments, balanceOf, currentBill, deleteInvoiceFromLedger, invoiceStatus, isValidISODate, regenerateSchedule, splitInstalments } from '../lib/billing.js';
 let n=0; const eq=(a,b,m)=>{assert.deepStrictEqual(a,b,m);n++;};
 const inv=(id,due,amount,personId=1)=>({id,personId,due,amount});
 const unpaid=(list,alloc)=>list.map(i=>({...i,balance:balanceOf(i,alloc)})).filter(i=>i.balance>0);
@@ -77,5 +77,75 @@ eq([bill.previousAmount,bill.currentAmount,bill.currentMonths,bill.totalPayable]
 // Ahsaaz-type old dates: all previous months, no current month instalment
 bill=currentBill(unpaid([inv(1,'2026-01-10',500),inv(2,'2026-02-10',500),inv(3,'2026-03-10',500)],{}),'2026-12-26');
 eq([bill.previousAmount,bill.currentAmount,bill.totalPayable,bill.overdueMonths,bill.status],[1500,0,1500,3,'overdue']);
+
+
+// --- splitInstalments: round monthly, last adjusts, sum exact ---
+eq(splitInstalments(9000,6),[1500,1500,1500,1500,1500,1500]);       // Sagar correct total
+eq(splitInstalments(9500,6),[1583,1583,1583,1583,1583,1585]);
+eq(splitInstalments(10000,3),[3333,3333,3334]);
+eq(splitInstalments(25000,6),[4167,4167,4167,4167,4167,4165]);
+eq(splitInstalments(1200,1),[1200]);
+eq(splitInstalments(100,7).reduce((a,b)=>a+b,0),100);
+eq(splitInstalments(24999,12).reduce((a,b)=>a+b,0),24999);
+
+// --- Correct Total Fees: Sagar 9500 -> 9000, 6 months, paid 1500 preserved ---
+const sagarPerson={id:1,name:'Sagar Kanaujiya',course:'Core Concepts of Computer',startDate:'2026-09-19',durationMonths:6};
+const sagarInv=[1,2,3,4,5,6].map(i=>({id:i,personId:1,number:'WXA-INV-'+String(51+i).padStart(4,'0'),
+  title:'Core Concepts of Computer Fees ('+i+'/6)',amount:i<6?1583:1585,issued:'2026-09-19',due:addMonthsISO('2026-09-19',i-1)}));
+const otherInv=[{id:99,personId:2,number:'WXA-INV-0099',title:'Other',amount:5000,due:'2026-12-01'}];
+const sagarPay=[{id:1,invoiceId:1,receipt:'WXA-RCT-0030',amount:1500,date:'2026-09-19',method:'Cash'}];
+let out=regenerateSchedule({person:sagarPerson,invoices:[...sagarInv,...otherInv],payments:sagarPay,
+  total:9000,months:6,counters:{invoice:100,invNo:100},today:'2026-12-27'});
+let mine=out.invoices.filter(i=>i.personId===1).sort((a,b)=>a.due.localeCompare(b.due));
+eq(mine.map(i=>i.amount),[1500,1500,1500,1500,1500,1500]);           // 6 x 1500
+eq(mine.map(i=>i.due),['2026-09-19','2026-10-19','2026-11-19','2026-12-19','2027-01-19','2027-02-19']);
+eq(mine.map(i=>i.number),sagarInv.map(i=>i.number));                 // invoice numbers reused
+eq(mine.map(i=>i.title),[1,2,3,4,5,6].map(i=>'Core Concepts of Computer Fees ('+i+'/6)'));
+eq(out.invoices.filter(i=>i.personId===2).length,1);                 // other student untouched
+eq(out.payments,sagarPay);                                           // payment preserved as-is
+alloc=allocatePayments(mine,out.payments);
+eq(unpaid(mine,alloc).map(i=>i.balance),[1500,1500,1500,1500,1500]); // remaining 7500
+bill=currentBill(unpaid(mine,alloc),'2026-12-27');
+eq([bill.previousAmount,bill.previousMonths,bill.currentAmount,bill.totalPayable,bill.totalOutstanding],
+   [3000,2,1500,4500,7500]);                                         // Oct+Nov previous, Dec current
+
+// regenerate fewer months: surplus invoice removed, its payment re-pointed, paid preserved
+out=regenerateSchedule({person:sagarPerson,invoices:sagarInv,
+  payments:[{id:1,invoiceId:6,amount:1500,date:'2026-09-19'}],
+  total:9000,months:3,counters:{invoice:100,invNo:100},today:'2026-12-27'});
+mine=out.invoices.filter(i=>i.personId===1);
+eq(mine.map(i=>i.amount),[3000,3000,3000]);
+eq(out.payments[0].invoiceId,mine[0].id);                            // payment moved, not lost
+alloc=allocatePayments(mine,out.payments);
+eq(unpaid(mine,alloc).map(i=>i.balance),[1500,3000,3000]);           // paid 1500 still counted
+
+// regenerate more months than existing: fresh ids/numbers from counters
+out=regenerateSchedule({person:{id:5,course:'Web Development',startDate:'2026-12-13'},
+  invoices:[{id:7,personId:5,number:'WXA-INV-0007',title:'Web Development Fees',amount:15000,due:'2026-12-13'}],
+  payments:[],total:15000,months:3,counters:{invoice:50,invNo:50},today:'2026-12-27'});
+mine=out.invoices.filter(i=>i.personId===5).sort((a,b)=>a.due.localeCompare(b.due));
+eq(mine.map(i=>i.amount),[5000,5000,5000]);
+eq(mine.map(i=>i.number),['WXA-INV-0007','WXA-INV-0050','WXA-INV-0051']);
+eq([out.counters.invoice,out.counters.invNo],[52,52]);
+eq(mine.map(i=>i.title),['Web Development Fees (1/3)','Web Development Fees (2/3)','Web Development Fees (3/3)']);
+
+// regenerate with no invoices yet (Shahzad-type Rs.0 record)
+out=regenerateSchedule({person:{id:9,course:'Core Concepts of Computer',startDate:'2026-12-23'},
+  invoices:[],payments:[],total:9000,months:6,counters:{invoice:1,invNo:1},today:'2026-12-27'});
+eq(out.invoices.map(i=>i.amount),[1500,1500,1500,1500,1500,1500]);
+eq(out.invoices[0].due,'2026-12-23');
+
+// --- Delete Invoice: payments preserved via re-pointing ---
+let del=deleteInvoiceFromLedger(sagarInv,sagarPay,1);                // delete paid 1st invoice
+eq(del.invoices.length,5);
+eq(del.payments.length,1); eq(del.payments[0].invoiceId,2);          // moved to next invoice
+alloc=allocatePayments(del.invoices,del.payments);
+eq(unpaid(del.invoices,alloc).reduce((s,i)=>s+i.balance,0),9500-1583-1500); // total paid unchanged
+del=deleteInvoiceFromLedger(sagarInv,sagarPay,6);                    // delete unpaid invoice
+eq([del.invoices.length,del.payments.length,del.payments[0].invoiceId],[5,1,1]);
+del=deleteInvoiceFromLedger([sagarInv[0]],sagarPay,1);               // only invoice: payments go too
+eq([del.invoices.length,del.payments.length],[0,0]);
+del=deleteInvoiceFromLedger(sagarInv,sagarPay,12345);                // unknown id: no-op
+eq([del.invoices.length,del.payments.length],[6,1]);
 
 console.log(`billing tests: ${n} passed`);

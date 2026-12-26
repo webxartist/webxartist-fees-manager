@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SEED } from '../lib/seed';
-import { allocatePayments, balanceOf as balanceOfAlloc, currentBill, invoiceStatus, isValidISODate, addMonthsISO } from '../lib/billing';
+import { allocatePayments, balanceOf as balanceOfAlloc, currentBill, invoiceStatus, isValidISODate, addMonthsISO, splitInstalments, regenerateSchedule, deleteInvoiceFromLedger } from '../lib/billing';
 
 const BUSINESS = {
   name: 'WebXArtist Institute & Agency',
@@ -351,6 +351,21 @@ export default function Home() {
     askConfirm(`Delete payment of ${name}?\n\nReceipt: ${pay.receipt}\nAmount: ${inr(pay.amount)}\nDate: ${fmtDate(pay.date)}\n\nOnly this payment will be removed. Balance will update automatically.`,
       () => setData((d) => ({ ...d, payments: d.payments.filter((x) => x.id !== pay.id) })));
   };
+  // Delete ONE invoice (wrong/duplicate bill). Payments recorded against
+  // it are preserved: they move to the person's earliest remaining invoice
+  // and the waterfall pool keeps total paid unchanged. Only if it is the
+  // person's only invoice do its payments go with it (warned in confirm).
+  const deleteInvoice = (inv) => {
+    const name = person(inv.personId).name || '';
+    const pays = data.payments.filter((x) => x.invoiceId === inv.id);
+    const paidAmt = pays.reduce((sum, x) => sum + Number(x.amount || 0), 0);
+    const hasOther = data.invoices.some((i) => i.personId === inv.personId && i.id !== inv.id);
+    const payNote = !pays.length ? ''
+      : hasOther ? `\n\n${pays.length} payment(s) of ${inr(paidAmt)} recorded against it will move to the next invoice — total paid will not change.`
+      : `\n\nWARNING: ${pays.length} payment(s) of ${inr(paidAmt)} recorded against it will also be deleted, as this is the only invoice.`;
+    askConfirm(`Delete invoice of ${name}?\n\nInvoice: ${inv.number}\nTitle: ${inv.title}\nAmount: ${inr(inv.amount)}\nDue Date: ${fmtDate(inv.due)}${payNote}\n\nBalance will update automatically.`,
+      () => setData((d) => ({ ...d, ...deleteInvoiceFromLedger(d.invoices, d.payments, inv.id) })));
+  };
   const openSection = (sec) => { setSection(sec); setTab('dashboard'); setMenuOpen(false); setDoc(null); setProfileId(null); setSelectedCategory(null); setSelectedClientCategory(null); if (typeof window !== 'undefined') window.scrollTo({ top: 0 }); };
   const goHome = () => { setSection(null); setTab('dashboard'); setMenuOpen(false); setDoc(null); setProfileId(null); setSelectedCategory(null); setSelectedClientCategory(null); };
   const studentsCount = data.people.filter((x) => x.kind !== 'client').length;
@@ -468,6 +483,9 @@ export default function Home() {
             onDoc={(inv) => setDoc({ type: 'invoice', inv })}
             onReceipt={(pay, inv) => setDoc({ type: 'receipt', pay, inv })}
             onDeletePayment={(pay) => deletePayment(pay, person(profileId).name)}
+            onEditInvoice={(inv) => setModal({ type: 'editInvoice', inv, personName: person(profileId).name })}
+            onDeleteInvoice={deleteInvoice}
+            onCorrectTotal={() => setModal({ type: 'correctTotal', personId: profileId })}
             onEditPayment={(pay) => setModal({ type: 'editPayment', pay, personName: person(profileId).name })}
             onEdit={() => setModal({ type: 'editPerson', personId: profileId })}
             onCertificate={() => { setCertPreset(person(profileId)); setProfileId(null); setTab('certificates'); }}
@@ -516,7 +534,8 @@ export default function Home() {
             </div>
             <div style={{ height: 14 }} />
             <InvoiceTable list={[...sectionInvoices].sort((a, b) => b.id - a.id)} person={person} paidOf={paidOf} statusOf={statusOf} waLink={waLink} onProfile={openProfile}
-              onPay={(inv) => setModal({ type: 'payment', inv })} onDoc={(inv) => setDoc({ type: 'invoice', inv })} billOf={billOf} empty="No invoices yet." />
+              onPay={(inv) => setModal({ type: 'payment', inv })} onDoc={(inv) => setDoc({ type: 'invoice', inv })} billOf={billOf} empty="No invoices yet."
+              onEdit={(inv) => setModal({ type: 'editInvoice', inv, personName: person(inv.personId).name })} onDelete={deleteInvoice} />
           </>
         ) : tab === 'payments' ? (
           <>
@@ -672,6 +691,19 @@ export default function Home() {
             }} />}
             {modal.type === 'editPayment' && <EditPaymentForm pay={modal.pay} personName={modal.personName} close={() => setModal(null)} save={(amt, date, method) => {
               setData((d) => ({ ...d, payments: d.payments.map((x) => x.id === modal.pay.id ? { ...x, amount: amt, date, method } : x) }));
+              setModal(null);
+            }} />}
+            {modal.type === 'editInvoice' && <EditInvoiceForm inv={modal.inv} personName={modal.personName} close={() => setModal(null)} save={(title, amt, due) => {
+              setData((d) => ({ ...d, invoices: d.invoices.map((x) => x.id === modal.inv.id ? { ...x, title, amount: amt, due } : x) }));
+              setModal(null);
+            }} />}
+            {modal.type === 'correctTotal' && person(modal.personId).id && <CorrectTotalFeesForm p={person(modal.personId)} st={personStats(modal.personId)} close={() => setModal(null)} save={(total, months) => {
+              setData((d) => {
+                const per = d.people.find((x) => x.id === modal.personId) || {};
+                const out = regenerateSchedule({ person: per, invoices: d.invoices, payments: d.payments, total, months, counters: d.counters, today: todayISO() });
+                return { ...d, invoices: out.invoices, payments: out.payments, counters: out.counters,
+                  people: d.people.map((x) => x.id === modal.personId && x.kind !== 'client' ? { ...x, durationMonths: months } : x) };
+              });
               setModal(null);
             }} />}
           </div>
@@ -1008,7 +1040,7 @@ function CollectNowTable({ list, person, waLink, onPay, empty, onProfile }) {
   );
 }
 
-function InvoiceTable({ list, person, paidOf, statusOf, waLink, onPay, onDoc, empty, onProfile, billOf }) {
+function InvoiceTable({ list, person, paidOf, statusOf, waLink, onPay, onDoc, empty, onProfile, billOf, onEdit, onDelete }) {
   if (!list.length) return <p style={{ color: '#64748b' }}>{empty}</p>;
   return (
     <div className="table-wrap"><table className="table">
@@ -1031,6 +1063,8 @@ function InvoiceTable({ list, person, paidOf, statusOf, waLink, onPay, onDoc, em
                 <button className="btn small ghost" onClick={() => onDoc(inv)}>Invoice</button>
                 {bal > 0 && <button className="btn small" onClick={() => onPay(inv)}>Collect</button>}
                 {bal > 0 && <a className="btn small navy" href={waLink(inv)} target="_blank" rel="noreferrer">WhatsApp Reminder</a>}
+                {onEdit && <button className="btn small ghost" onClick={() => onEdit(inv)}>Edit</button>}
+                {onDelete && <button className="btn small ghost red" onClick={() => onDelete(inv)}>Delete</button>}
               </div></td>
             </tr>
           );
@@ -1152,7 +1186,7 @@ function PeopleList({ kind, data, personStats, onAdd, onInvoice, onProfile, sele
   );
 }
 
-function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay, onDoc, onReceipt, onDeletePayment, onEditPayment, onToggleStatus, onEdit, onCertificate, upiId, onAskReview }) {
+function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay, onDoc, onReceipt, onDeletePayment, onEditPayment, onToggleStatus, onEdit, onCertificate, upiId, onAskReview, onEditInvoice, onDeleteInvoice, onCorrectTotal }) {
   const isStudent = p.kind !== 'client';
   return (
     <>
@@ -1163,6 +1197,7 @@ function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay
           {isStudent && onCertificate && <button className="btn ghost" onClick={onCertificate}>🎓 Certificate</button>}
           {onAskReview && p.phone && <button className="btn ghost" onClick={onAskReview}>⭐ Ask for Review</button>}
           {upiId && st.remaining > 0 && <CopyUpiButton upiId={upiId} amount={st.remaining} />}
+          {isStudent && onCorrectTotal && <button className="btn ghost" onClick={onCorrectTotal}>Correct Total Fees</button>}
           <button className="btn navy" onClick={onEdit}>Edit Profile</button>
           <button className="btn" onClick={onInvoice}>+ New Invoice</button>
         </div>
@@ -1205,6 +1240,8 @@ function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay
                   <button className="btn small ghost" onClick={() => onDoc(inv)}>Invoice</button>
                   {bal > 0 && <button className="btn small" onClick={() => onPay(inv)}>Collect</button>}
                   {bal > 0 && <a className="btn small navy" href={waLink(inv)} target="_blank" rel="noreferrer">WhatsApp</a>}
+                  {onEditInvoice && <button className="btn small ghost" onClick={() => onEditInvoice(inv)}>Edit</button>}
+                  {onDeleteInvoice && <button className="btn small ghost red" onClick={() => onDeleteInvoice(inv)}>Delete</button>}
                 </div></td>
               </tr>
             );
@@ -1358,6 +1395,61 @@ function EditPaymentForm({ pay, personName, save, close }) {
       </select>
       <div className="form-actions">
         <button className="btn" type="submit">Save Changes</button>
+        <button className="btn ghost" type="button" onClick={close}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function EditInvoiceForm({ inv, personName, save, close }) {
+  const [title, setTitle] = useState(inv.title || '');
+  const [amt, setAmt] = useState(inv.amount);
+  const [due, setDue] = useState(inv.due || todayISO());
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); const a = Math.round(Number(amt)); if (!title.trim()) { window.alert('Please enter the invoice title.'); return; } if (!(a > 0)) { window.alert('Amount must be at least Rs. 1.'); return; } if (!isValidISODate(due)) { window.alert('Please select a valid due date.'); return; } save(title.trim(), a, due); }}>
+      <h3>Edit Invoice</h3>
+      <p style={{ color: '#64748b', marginTop: 6 }}>{personName} · {inv.number} · Balance and status will update automatically. Payments stay as they are.</p>
+      <label>Title *</label><input required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Course Fees (1/6)" />
+      <label>Amount (Rs.) *</label><input required type="number" inputMode="numeric" min="1" value={amt} onChange={(e) => setAmt(e.target.value)} />
+      <label>Due Date *</label><input required type="date" value={due} onChange={(e) => setDue(e.target.value)} />
+      <div className="form-actions">
+        <button className="btn" type="submit">Save Changes</button>
+        <button className="btn ghost" type="button" onClick={close}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+// Correct Total Fees: total galat chadha ho (jaise 9500 ki jagah 9000) toh
+// naya total + months daalo — poori instalment schedule admission date se
+// monthly barabar ban jayegi. Payments preserve rahenge, waterfall se
+// nayi schedule par adjust ho jayenge.
+function CorrectTotalFeesForm({ p, st, save, close }) {
+  const [total, setTotal] = useState(st.total || '');
+  const [months, setMonths] = useState(durationMonths(p) || st.invs.length || 6);
+  const t = Math.round(Number(total) || 0);
+  const m = Math.min(60, Math.max(1, Math.round(Number(months) || 1)));
+  const amounts = t > 0 ? splitInstalments(t, m) : [];
+  const start = isValidISODate(p.startDate) ? p.startDate : (st.invs.length && isValidISODate(st.invs[0].due) ? st.invs[0].due : todayISO());
+  const remaining = Math.max(0, t - st.paid);
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); if (!(t > 0)) { window.alert('Please enter the correct total fees.'); return; } save(t, m); }}>
+      <h3>Correct Total Fees</h3>
+      <p style={{ color: '#64748b', marginTop: 6 }}>{p.name} · Abhi total {inr(st.total)} ({st.invs.length} invoice) · Paid {inr(st.paid)} · Remaining {inr(st.remaining)}</p>
+      <div className="grid2">
+        <div><label>Correct Total Fees (Rs.) *</label><input required type="number" inputMode="numeric" min="1" value={total} onChange={(e) => setTotal(e.target.value)} placeholder="e.g. 9000" /></div>
+        <div><label>Months (instalments) *</label><input required type="number" inputMode="numeric" min="1" max="60" value={months} onChange={(e) => setMonths(e.target.value)} /></div>
+      </div>
+      {t > 0 && (
+        <div className="note" style={{ marginTop: 12 }}>
+          <b>Nayi schedule:</b> {amounts.map((a, i) => `${inr(a)} (${fmtDate(addMonthsISO(start, i))})`).join(' · ')}
+          <br />Total {inr(t)} · Paid {inr(st.paid)} (preserve rahega) · <b>Remaining {inr(remaining)}</b>
+          {st.paid > t && <><br />Paid total se zyada hai — {inr(st.paid - t)} advance/credit dikhega.</>}
+        </div>
+      )}
+      <p className="sub" style={{ marginTop: 10 }}>Purani instalment schedule nayi schedule se badal jayegi (invoice numbers wahi rahenge). Saare payments safe rahenge aur nayi schedule par adjust ho jayenge.</p>
+      <div className="form-actions">
+        <button className="btn" type="submit">Correct Fees &amp; Regenerate</button>
         <button className="btn ghost" type="button" onClick={close}>Cancel</button>
       </div>
     </form>

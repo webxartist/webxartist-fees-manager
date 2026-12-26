@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SEED } from '../lib/seed';
-import { allocatePayments, balanceOf as balanceOfAlloc, currentBill, invoiceStatus, isValidISODate, addMonthsISO, splitInstalments, regenerateSchedule, deleteInvoiceFromLedger, instalmentSummary } from '../lib/billing';
+import { allocatePayments, balanceOf as balanceOfAlloc, currentBill, invoiceStatus, isValidISODate, addMonthsISO, splitInstalments, regenerateSchedule, deleteInvoiceFromLedger, instalmentSummary, instalmentPlan } from '../lib/billing';
 
 const BUSINESS = {
   name: 'WebXArtist Institute & Agency',
@@ -359,13 +359,14 @@ export default function Home() {
   // person's only invoice do its payments go with it (warned in confirm).
   const deleteInvoice = (inv) => {
     const name = person(inv.personId).name || '';
+    const noun = person(inv.personId).kind === 'client' ? 'invoice' : 'instalment';
     const pays = data.payments.filter((x) => x.invoiceId === inv.id);
     const paidAmt = pays.reduce((sum, x) => sum + Number(x.amount || 0), 0);
     const hasOther = data.invoices.some((i) => i.personId === inv.personId && i.id !== inv.id);
     const payNote = !pays.length ? ''
       : hasOther ? `\n\n${pays.length} payment(s) of ${inr(paidAmt)} recorded against it will move to the next invoice — total paid will not change.`
       : `\n\nWARNING: ${pays.length} payment(s) of ${inr(paidAmt)} recorded against it will also be deleted, as this is the only invoice.`;
-    askConfirm(`Delete invoice of ${name}?\n\nInvoice: ${inv.number}\nTitle: ${inv.title}\nAmount: ${inr(inv.amount)}\nDue Date: ${fmtDate(inv.due)}${payNote}\n\nBalance will update automatically.`,
+    askConfirm(`Delete ${noun} of ${name}?\n\nInvoice: ${inv.number}\nTitle: ${inv.title}\nAmount: ${inr(inv.amount)}\nDue Date: ${fmtDate(inv.due)}${payNote}\n\nBalance will update automatically.`,
       () => setData((d) => ({ ...d, ...deleteInvoiceFromLedger(d.invoices, d.payments, inv.id) })));
   };
   const openSection = (sec) => { setSection(sec); setTab('dashboard'); setMenuOpen(false); setDoc(null); setProfileId(null); setSelectedCategory(null); setSelectedClientCategory(null); if (typeof window !== 'undefined') window.scrollTo({ top: 0 }); };
@@ -487,7 +488,7 @@ export default function Home() {
             onDeletePayment={(pay) => deletePayment(pay, person(profileId).name)}
             onEditInvoice={(inv) => setModal({ type: 'editInvoice', inv, personName: person(profileId).name })}
             onDeleteInvoice={deleteInvoice}
-            onCorrectTotal={() => setModal({ type: 'correctTotal', personId: profileId })}
+            onEditInstalments={() => setModal({ type: 'editInstalments', personId: profileId })}
             onEditPayment={(pay) => setModal({ type: 'editPayment', pay, personName: person(profileId).name })}
             onEdit={() => setModal({ type: 'editPerson', personId: profileId })}
             onCertificate={() => { setCertPreset(person(profileId)); setProfileId(null); setTab('certificates'); }}
@@ -727,11 +728,11 @@ export default function Home() {
               setData((d) => ({ ...d, payments: d.payments.map((x) => x.id === modal.pay.id ? { ...x, amount: amt, date, method } : x) }));
               setModal(null);
             }} />}
-            {modal.type === 'editInvoice' && <EditInvoiceForm inv={modal.inv} personName={modal.personName} close={() => setModal(null)} save={(title, amt, due) => {
+            {modal.type === 'editInvoice' && <EditInvoiceForm inv={modal.inv} personName={modal.personName} isStudent={person(modal.inv.personId).kind !== 'client'} close={() => setModal(null)} save={(title, amt, due) => {
               setData((d) => ({ ...d, invoices: d.invoices.map((x) => x.id === modal.inv.id ? { ...x, title, amount: amt, due } : x) }));
               setModal(null);
             }} />}
-            {modal.type === 'correctTotal' && person(modal.personId).id && <CorrectTotalFeesForm p={person(modal.personId)} st={personStats(modal.personId)} close={() => setModal(null)} save={(total, months) => {
+            {modal.type === 'editInstalments' && person(modal.personId).id && <EditInstalmentsForm p={person(modal.personId)} st={personStats(modal.personId)} close={() => setModal(null)} save={(total, months) => {
               setData((d) => {
                 const per = d.people.find((x) => x.id === modal.personId) || {};
                 const out = regenerateSchedule({ person: per, invoices: d.invoices, payments: d.payments, total, months, counters: d.counters, today: todayISO() });
@@ -1097,8 +1098,8 @@ function InvoiceTable({ list, person, paidOf, statusOf, waLink, onPay, onDoc, em
                 <button className="btn small ghost" onClick={() => onDoc(inv)}>Invoice</button>
                 {bal > 0 && <button className="btn small" onClick={() => onPay(inv)}>Collect</button>}
                 {bal > 0 && <a className="btn small navy" href={waLink(inv)} target="_blank" rel="noreferrer">WhatsApp Reminder</a>}
-                {onEdit && <button className="btn small ghost" onClick={() => onEdit(inv)}>Edit</button>}
-                {onDelete && <button className="btn small ghost red" onClick={() => onDelete(inv)}>Delete</button>}
+                {onEdit && <button className="btn small ghost" onClick={() => onEdit(inv)}>✏️ {p.kind === 'client' ? 'Edit Invoice' : 'Edit Instalment'}</button>}
+                {onDelete && <button className="btn small ghost red" onClick={() => onDelete(inv)}>{p.kind === 'client' ? 'Delete Invoice' : 'Delete Instalment'}</button>}
               </div></td>
             </tr>
           );
@@ -1221,7 +1222,7 @@ function PeopleList({ kind, data, personStats, onAdd, onInvoice, onProfile, sele
   );
 }
 
-function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay, onDoc, onReceipt, onDeletePayment, onEditPayment, onToggleStatus, onEdit, onCertificate, upiId, onAskReview, onEditInvoice, onDeleteInvoice, onCorrectTotal }) {
+function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay, onDoc, onReceipt, onDeletePayment, onEditPayment, onToggleStatus, onEdit, onCertificate, upiId, onAskReview, onEditInvoice, onDeleteInvoice, onEditInstalments }) {
   const isStudent = p.kind !== 'client';
   return (
     <>
@@ -1232,7 +1233,7 @@ function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay
           {isStudent && onCertificate && <button className="btn ghost" onClick={onCertificate}>🎓 Certificate</button>}
           {onAskReview && p.phone && <button className="btn ghost" onClick={onAskReview}>⭐ Ask for Review</button>}
           {upiId && st.remaining > 0 && <CopyUpiButton upiId={upiId} amount={st.remaining} />}
-          {isStudent && onCorrectTotal && <button className="btn ghost" onClick={onCorrectTotal}>Correct Total Fees</button>}
+          {isStudent && onEditInstalments && <button className="btn navy" onClick={onEditInstalments}>✏️ Edit Instalments</button>}
           <button className="btn navy" onClick={onEdit}>Edit Profile</button>
           <button className="btn" onClick={onInvoice}>+ New Invoice</button>
         </div>
@@ -1257,8 +1258,13 @@ function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay
         <div className="row between"><b>Payment progress</b><span>{st.pct}% paid</span></div>
         <div className="progress large"><i style={{ width: st.pct + '%' }} /></div>
       </div>
-      <h2>Instalment Schedule{isStudent && st.instalments.total > 0 ? ' — ' + instalmentLabel(st) : ''}</h2>
-      {st.invs.length === 0 ? <p style={{ color: '#64748b' }}>No invoices yet for {p.name}. Use + New Invoice to add fees.</p> : (
+      <div className="row between no-print" style={{ alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+        <h2 style={{ margin: 0 }}>{isStudent ? 'Instalment Schedule' : 'Invoice Schedule'}{isStudent && st.instalments.total > 0 ? ' — ' + instalmentLabel(st) : ''}</h2>
+        {isStudent && onEditInstalments && <button className="btn navy" onClick={onEditInstalments}>✏️ Edit Instalments</button>}
+      </div>
+      {isStudent && <p className="sub" style={{ marginTop: 6 }}>Total fees, instalments ki tadaad ya monthly amount badalna ho toh <b>Edit Instalments</b> dabao. Sirf ek instalment ka amount/date badalna ho toh usi row mein <b>✏️ Edit Instalment</b> dabao.</p>}
+      <div style={{ height: 10 }} />
+      {st.invs.length === 0 ? <p style={{ color: '#64748b' }}>No {isStudent ? 'instalments' : 'invoices'} yet for {p.name}. {isStudent ? 'Use ✏️ Edit Instalments to set total fees and number of instalments, or + New Invoice.' : 'Use + New Invoice to add fees.'}</p> : (
         <div className="table-wrap"><table className="table">
           <thead><tr><th>Invoice</th><th>Due Date</th><th>Amount</th><th>Paid</th><th>Balance</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>{st.invs.map((inv) => {
@@ -1275,8 +1281,8 @@ function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay
                   <button className="btn small ghost" onClick={() => onDoc(inv)}>Invoice</button>
                   {bal > 0 && <button className="btn small" onClick={() => onPay(inv)}>Collect</button>}
                   {bal > 0 && <a className="btn small navy" href={waLink(inv)} target="_blank" rel="noreferrer">WhatsApp</a>}
-                  {onEditInvoice && <button className="btn small ghost" onClick={() => onEditInvoice(inv)}>Edit</button>}
-                  {onDeleteInvoice && <button className="btn small ghost red" onClick={() => onDeleteInvoice(inv)}>Delete</button>}
+                  {onEditInvoice && <button className="btn small ghost" onClick={() => onEditInvoice(inv)}>✏️ {isStudent ? 'Edit Instalment' : 'Edit Invoice'}</button>}
+                  {onDeleteInvoice && <button className="btn small ghost red" onClick={() => onDeleteInvoice(inv)}>{isStudent ? 'Delete Instalment' : 'Delete Invoice'}</button>}
                 </div></td>
               </tr>
             );
@@ -1452,55 +1458,67 @@ function EditPaymentForm({ pay, personName, save, close }) {
   );
 }
 
-function EditInvoiceForm({ inv, personName, save, close }) {
+// Edit ONE instalment (student) / invoice (client): amount + due date.
+// Payments stay untouched; balance/status recalculate via waterfall.
+function EditInvoiceForm({ inv, personName, isStudent, save, close }) {
+  const noun = isStudent ? 'Instalment' : 'Invoice';
   const [title, setTitle] = useState(inv.title || '');
   const [amt, setAmt] = useState(inv.amount);
   const [due, setDue] = useState(inv.due || todayISO());
   return (
-    <form onSubmit={(e) => { e.preventDefault(); const a = Math.round(Number(amt)); if (!title.trim()) { window.alert('Please enter the invoice title.'); return; } if (!(a > 0)) { window.alert('Amount must be at least Rs. 1.'); return; } if (!isValidISODate(due)) { window.alert('Please select a valid due date.'); return; } save(title.trim(), a, due); }}>
-      <h3>Edit Invoice</h3>
-      <p style={{ color: '#64748b', marginTop: 6 }}>{personName} · {inv.number} · Balance and status will update automatically. Payments stay as they are.</p>
-      <label>Title *</label><input required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Course Fees (1/6)" />
-      <label>Amount (Rs.) *</label><input required type="number" inputMode="numeric" min="1" value={amt} onChange={(e) => setAmt(e.target.value)} />
+    <form onSubmit={(e) => { e.preventDefault(); const a = Math.round(Number(amt)); if (!title.trim()) { window.alert('Please enter the ' + noun.toLowerCase() + ' title.'); return; } if (!(a > 0)) { window.alert('Amount must be at least Rs. 1.'); return; } if (!isValidISODate(due)) { window.alert('Please select a valid due date.'); return; } save(title.trim(), a, due); }}>
+      <h3>✏️ Edit {noun}</h3>
+      <p style={{ color: '#64748b', marginTop: 6 }}>{personName} · {inv.number} · Sirf ye {noun.toLowerCase()} badlegi — amount aur due date. Balance aur status khud update ho jayenge, payments waise ke waise rahenge.</p>
+      <label>{noun} Amount (Rs.) *</label><input required autoFocus type="number" inputMode="numeric" min="1" value={amt} onChange={(e) => setAmt(e.target.value)} placeholder="e.g. 1500" />
       <label>Due Date *</label><input required type="date" value={due} onChange={(e) => setDue(e.target.value)} />
+      <label>Title *</label><input required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Course Fees (1/6)" />
       <div className="form-actions">
-        <button className="btn" type="submit">Save Changes</button>
+        <button className="btn" type="submit">Save {noun}</button>
         <button className="btn ghost" type="button" onClick={close}>Cancel</button>
       </div>
     </form>
   );
 }
 
-// Correct Total Fees: total galat chadha ho (jaise 9500 ki jagah 9000) toh
-// naya total + months daalo — poori instalment schedule admission date se
-// monthly barabar ban jayegi. Payments preserve rahenge, waterfall se
-// nayi schedule par adjust ho jayenge.
-function CorrectTotalFeesForm({ p, st, save, close }) {
+// Edit Instalments (student profile): total fees + number of instalments +
+// monthly amount, teeno ek dusre se sync. Monthly badlo toh total =
+// monthly x count; total/count badlo toh monthly = total / count (last
+// instalment adjust, sum exact). Save par poori schedule admission date se
+// monthly regenerate hoti hai; payments preserve, waterfall reallocates.
+function EditInstalmentsForm({ p, st, save, close }) {
+  const initCount = p.instalmentCount || st.invs.length || durationMonths(p) || 6;
   const [total, setTotal] = useState(st.total || '');
-  const [months, setMonths] = useState(p.instalmentCount || st.invs.length || durationMonths(p) || 6);
+  const [months, setMonths] = useState(initCount);
+  const [monthly, setMonthly] = useState(st.total > 0 ? instalmentPlan({ total: st.total, count: initCount, changed: 'total' }).monthly : '');
   const t = Math.round(Number(total) || 0);
   const m = Math.min(60, Math.max(1, Math.round(Number(months) || 1)));
   const amounts = t > 0 ? splitInstalments(t, m) : [];
   const start = isValidISODate(p.startDate) ? p.startDate : (st.invs.length && isValidISODate(st.invs[0].due) ? st.invs[0].due : todayISO());
   const remaining = Math.max(0, t - st.paid);
+  const onTotal = (v) => { setTotal(v); const plan = instalmentPlan({ total: v, count: months, changed: 'total' }); setMonthly(plan.monthly || ''); };
+  const onMonths = (v) => { setMonths(v); const plan = instalmentPlan({ total, count: v, changed: 'count' }); setMonthly(plan.monthly || ''); };
+  const onMonthly = (v) => { setMonthly(v); const plan = instalmentPlan({ count: months, monthly: v, changed: 'monthly' }); setTotal(plan.total || ''); };
   return (
-    <form onSubmit={(e) => { e.preventDefault(); if (!(t > 0)) { window.alert('Please enter the correct total fees.'); return; } save(t, m); }}>
-      <h3>Correct Total Fees</h3>
+    <form onSubmit={(e) => { e.preventDefault(); if (!(t > 0)) { window.alert('Please enter total fees (ya monthly amount).'); return; } save(t, m); }}>
+      <h3>✏️ Edit Instalments</h3>
       <p style={{ color: '#64748b', marginTop: 6 }}>{p.name} · Abhi total {inr(st.total)} · {instalmentLabel(st)} · Paid {inr(st.paid)} · Remaining {inr(st.remaining)}</p>
       <div className="grid2">
-        <div><label>Correct Total Fees (Rs.) *</label><input required type="number" inputMode="numeric" min="1" value={total} onChange={(e) => setTotal(e.target.value)} placeholder="e.g. 9000" /></div>
-        <div><label>Number of Instalments *</label><input required type="number" inputMode="numeric" min="1" max="60" value={months} onChange={(e) => setMonths(e.target.value)} /></div>
+        <div><label>Total Fees (Rs.) *</label><input required type="number" inputMode="numeric" min="1" value={total} onChange={(e) => onTotal(e.target.value)} placeholder="e.g. 9000" /></div>
+        <div><label>Number of Instalments *</label><input required type="number" inputMode="numeric" min="1" max="60" value={months} onChange={(e) => onMonths(e.target.value)} placeholder="e.g. 2, 3, 5 or 6" /></div>
       </div>
+      <label>Monthly Amount (Rs.)</label>
+      <input type="number" inputMode="numeric" min="1" value={monthly} onChange={(e) => onMonthly(e.target.value)} placeholder="e.g. 1500" />
+      <p className="sub" style={{ marginTop: 6 }}>Monthly amount badalne par total khud ban jayega (monthly × instalments). Total ya instalments badalne par monthly khud calculate hoga.</p>
       {t > 0 && (
         <div className="note" style={{ marginTop: 12 }}>
-          <b>Nayi schedule:</b> {amounts.map((a, i) => `${inr(a)} (${fmtDate(addMonthsISO(start, i))})`).join(' · ')}
-          <br />Total {inr(t)} · Paid {inr(st.paid)} (preserve rahega) · <b>Remaining {inr(remaining)}</b>
+          <b>Preview — nayi schedule:</b> {amounts.map((a, i) => `${inr(a)} (${fmtDate(addMonthsISO(start, i))})`).join(' · ')}
+          <br />Total {inr(t)} · {m} instalment{m === 1 ? '' : 's'} · Paid {inr(st.paid)} (preserve rahega) · <b>Remaining {inr(remaining)}</b>
           {st.paid > t && <><br />Paid total se zyada hai — {inr(st.paid - t)} advance/credit dikhega.</>}
         </div>
       )}
-      <p className="sub" style={{ marginTop: 10 }}>Purani instalment schedule nayi schedule se badal jayegi (invoice numbers wahi rahenge). Saare payments safe rahenge aur nayi schedule par adjust ho jayenge.</p>
+      <p className="sub" style={{ marginTop: 10 }}>Save karne par purani schedule nayi schedule se badal jayegi (invoice numbers wahi rahenge, admission date se monthly). Saare payments safe rahenge aur nayi schedule par adjust ho jayenge.</p>
       <div className="form-actions">
-        <button className="btn" type="submit">Correct Fees &amp; Regenerate</button>
+        <button className="btn" type="submit">Save Instalments</button>
         <button className="btn ghost" type="button" onClick={close}>Cancel</button>
       </div>
     </form>

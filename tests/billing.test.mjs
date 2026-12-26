@@ -1,5 +1,5 @@
 import assert from 'node:assert';
-import { addMonthsISO, allocatePayments, balanceOf, currentBill, deleteInvoiceFromLedger, invoiceStatus, isValidISODate, regenerateSchedule, splitInstalments, instalmentSummary } from '../lib/billing.js';
+import { addMonthsISO, allocatePayments, balanceOf, currentBill, deleteInvoiceFromLedger, invoiceStatus, isValidISODate, regenerateSchedule, splitInstalments, instalmentSummary, instalmentPlan } from '../lib/billing.js';
 let n=0; const eq=(a,b,m)=>{assert.deepStrictEqual(a,b,m);n++;};
 const inv=(id,due,amount,personId=1)=>({id,personId,due,amount});
 const unpaid=(list,alloc)=>list.map(i=>({...i,balance:balanceOf(i,alloc)})).filter(i=>i.balance>0);
@@ -169,5 +169,14 @@ out=regenerateSchedule({person:sagarPerson,invoices:sagarInv,payments:sagarPay,t
 eq(instalmentSummary(out.invoices.filter(i=>i.personId===1),out.payments),{total:6,paid:1,remaining:5});
 eq(instalmentSummary([],[]),{total:0,paid:0,remaining:0});
 eq(instalmentSummary(sagarInv,[{invoiceId:1,amount:99999}]),{total:6,paid:6,remaining:0}); // overpay covers all
+
+// --- Edit Instalments panel: total / count / monthly sync ---
+eq(instalmentPlan({total:9000,count:6,changed:'total'}),{total:9000,count:6,monthly:1500});
+eq(instalmentPlan({total:9000,count:3,changed:'count'}),{total:9000,count:3,monthly:3000});
+eq(instalmentPlan({count:5,monthly:2000,changed:'monthly'}),{total:10000,count:5,monthly:2000});
+eq(instalmentPlan({count:2,monthly:7500,changed:'monthly'}),{total:15000,count:2,monthly:7500});
+eq(instalmentPlan({total:10000,count:3,changed:'total'}),{total:10000,count:3,monthly:3333});
+eq(splitInstalments(10000,3),[3333,3333,3334]); // last adjusts, sum exact
+eq(instalmentPlan({total:0,count:6,changed:'total'}),{total:0,count:6,monthly:0});
 
 console.log(`billing tests: ${n} passed`);

@@ -1,0 +1,32 @@
+name: Unpack uploaded project
+on:
+  push:
+    paths:
+      - '.github/workflows/unpack.yml'
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack project
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/unpacked
+          mkdir -p /tmp/unpacked
+          unzip -q webxartist-fees-manager.zip -d /tmp/unpacked
+          if [ -f /tmp/unpacked/package.json ]; then
+            SRC=/tmp/unpacked
+          else
+            SRC=$(find /tmp/unpacked -mindepth 2 -maxdepth 2 -name package.json -printf '%h\n' | head -n 1)
+          fi
+          test -n "$SRC"
+          rsync -a --delete --exclude='.git/' --exclude='webxartist-fees-manager.zip' --exclude='.github/workflows/unpack.yml' "$SRC/" ./
+          rm -f webxartist-fees-manager.zip .github/workflows/unpack.yml
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m 'Deploy correct total fees feature'
+          git push

@@ -369,3 +369,149 @@ footer img{width:44px;height:44px;border-radius:50%;object-fit:cover;margin:0 au
   .cert-foot{flex-wrap:wrap;justify-content:center}
   .cert-meta{text-align:center}
 }
+
+/* ================= iOS app redesign (26 Dec 2026) =================
+   Frosted glass sidebar (desktop) + bottom tab bar & More sheet
+   (mobile), SF-like system typography, large titles, grouped rounded
+   cards, safe-area padding. Overrides earlier styles above. */
+:root{
+  --ios-bg:#f2f2f7;--ios-card:#ffffff;--ios-sep:rgba(60,60,67,.14);
+  --ios-label:#000000;--ios-secondary:rgba(60,60,67,.6);
+  --ios-blue:#007aff;--ios-red:#ff3b30;--ios-green:#248a3d;--ios-orange:#b25e00;
+  --navy:#06183a;--line:rgba(60,60,67,.14);--muted:rgba(60,60,67,.6);--radius:20px;
+}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Helvetica Neue',system-ui,sans-serif;
+  background:var(--ios-bg);color:var(--ios-label);
+  -webkit-font-smoothing:antialiased;letter-spacing:-.01em;
+}
+h2{font-size:clamp(24px,4.5vw,30px);font-weight:700;letter-spacing:-.02em;color:var(--ios-label)}
+.card,.profile-card,.category-card,.chooser-card,.attendance-row,.progress-wrap{
+  background:var(--ios-card);border:none;border-radius:20px;
+  box-shadow:0 1px 3px rgba(0,0,0,.05),0 8px 24px rgba(0,0,0,.04);
+}
+.card .k{color:var(--ios-secondary);text-transform:none;letter-spacing:0;font-size:14px}
+.card .v{color:var(--ios-label);letter-spacing:-.02em}
+.btn{border-radius:14px;background:var(--ios-blue);color:#fff;font-weight:600}
+.btn.navy{background:var(--navy)}
+.btn.ghost{background:rgba(120,120,128,.12);border:none;color:var(--ios-blue)}
+.btn.ghost.red{color:var(--ios-red)}
+input,select,textarea{border:none;background:rgba(120,120,128,.1);border-radius:12px}
+input:focus,select:focus,textarea:focus{background:#fff;outline:2px solid var(--ios-blue)}
+.pill.due-today{background:#fff3d6;color:var(--ios-orange)}
+.pill.overdue{background:#ffe5e3;color:#c81e1e}
+.pill.paid{background:#e2f5e6;color:var(--ios-green)}
+.pill.unpaid{background:rgba(120,120,128,.14);color:var(--ios-secondary)}
+.table-wrap{border:none;border-radius:20px;box-shadow:0 1px 3px rgba(0,0,0,.05)}
+.table th{background:#f9f9fb;color:var(--ios-secondary);text-transform:none;letter-spacing:0;font-size:14px}
+.table th,.table td{border-bottom:1px solid var(--ios-sep)}
+.hero{border-radius:24px}
+.modal{border-radius:24px}
+.modal-bg{background:rgba(0,0,0,.4);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+footer{background:transparent;border-top:none;color:var(--ios-secondary)}
+
+/* Shell + desktop sidebar */
+.app-shell{min-height:100dvh}
+.app-main{min-width:0}
+.sidebar{display:none}
+.segmented{
+  display:flex;background:rgba(120,120,128,.16);border-radius:10px;padding:2px;gap:2px;
+}
+.segmented button{
+  flex:1;border:none;background:transparent;min-height:36px;padding:6px 14px;
+  border-radius:8px;font-size:14px;font-weight:600;color:var(--ios-label);white-space:nowrap;
+}
+.segmented button.active{background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.16)}
+.topbar{
+  background:rgba(249,249,251,.82);backdrop-filter:saturate(180%) blur(20px);
+  -webkit-backdrop-filter:saturate(180%) blur(20px);
+  border-bottom:1px solid var(--ios-sep);
+}
+.topbar-segmented{margin-left:auto}
+.burger,.nav{display:none!important}
+
+@media(min-width:900px){
+  .app-shell:not(.no-section){display:flex;align-items:stretch}
+  .app-shell:not(.no-section) .app-main{flex:1;margin-left:264px}
+  .sidebar{
+    display:flex;flex-direction:column;gap:14px;
+    position:fixed;inset:0 auto 0 0;width:264px;z-index:60;
+    padding:calc(18px + env(safe-area-inset-top)) 14px calc(16px + env(safe-area-inset-bottom));
+    background:rgba(249,249,251,.78);backdrop-filter:saturate(180%) blur(24px);
+    -webkit-backdrop-filter:saturate(180%) blur(24px);
+    border-right:1px solid var(--ios-sep);overflow-y:auto;
+  }
+  .sidebar-brand{display:flex;gap:12px;align-items:center;padding:2px 6px}
+  .sidebar-brand img{width:46px;height:46px;border-radius:50%;object-fit:cover;border:2px solid var(--gold)}
+  .sidebar-brand b{display:block;font-size:18px;letter-spacing:-.02em}
+  .sidebar-brand span{display:block;font-size:12px;color:var(--ios-secondary)}
+  .sidebar-nav{display:flex;flex-direction:column;gap:2px}
+  .sidebar-nav button,.sidebar-foot button{
+    display:flex;align-items:center;gap:12px;width:100%;text-align:left;
+    border:none;background:transparent;min-height:46px;padding:10px 12px;
+    border-radius:12px;font-size:16px;font-weight:500;color:var(--ios-label);
+  }
+  .sidebar-nav button:hover,.sidebar-foot button:hover{background:rgba(120,120,128,.1)}
+  .sidebar-nav button.active{background:var(--ios-blue);color:#fff;font-weight:600}
+  .nav-icon{width:28px;text-align:center;font-size:18px;flex:0 0 auto}
+  .sidebar-foot{margin-top:auto;border-top:1px solid var(--ios-sep);padding-top:10px;display:flex;flex-direction:column;gap:2px}
+  .topbar-segmented{display:none}
+  .tabbar{display:none!important}
+}
+
+/* Mobile bottom tab bar + More sheet */
+.tabbar{
+  position:fixed;left:0;right:0;bottom:0;z-index:70;
+  display:grid;grid-template-columns:repeat(4,1fr);
+  background:rgba(249,249,251,.86);backdrop-filter:saturate(180%) blur(24px);
+  -webkit-backdrop-filter:saturate(180%) blur(24px);
+  border-top:1px solid var(--ios-sep);
+  padding:6px 8px calc(6px + env(safe-area-inset-bottom));
+}
+.tabbar button{
+  border:none;background:transparent;display:flex;flex-direction:column;align-items:center;gap:2px;
+  min-height:52px;padding:4px 2px;border-radius:12px;
+  font-size:11px;font-weight:500;color:var(--ios-secondary);
+}
+.tabbar button.active{color:var(--ios-blue);font-weight:700}
+.tab-icon{font-size:22px;line-height:1.1}
+@media(max-width:899px){
+  .app-shell:not(.no-section) .wrap{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
+  .app-shell:not(.no-section) footer{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
+  .topbar>img{width:40px;height:40px}
+  .brand span{display:none}
+  .segmented button{padding:6px 10px;font-size:13px}
+  .table tr{border:none;border-radius:20px;box-shadow:0 1px 3px rgba(0,0,0,.05)}
+  .table td{border-bottom:1px solid var(--ios-sep)}
+}
+.sheet-bg{
+  position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.4);
+  backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);
+  display:flex;align-items:flex-end;justify-content:center;
+}
+.sheet{
+  width:100%;max-width:560px;max-height:calc(100dvh - 40px);overflow-y:auto;
+  background:var(--ios-bg);border-radius:24px 24px 0 0;
+  padding:10px 16px calc(18px + env(safe-area-inset-bottom));
+  animation:sheet-up .25s ease;
+}
+@keyframes sheet-up{from{transform:translateY(40px);opacity:.6}to{transform:none;opacity:1}}
+.sheet-grabber{width:40px;height:5px;border-radius:99px;background:rgba(60,60,67,.3);margin:2px auto 12px}
+.sheet h3{font-size:22px;font-weight:700;letter-spacing:-.02em;margin:0 4px 12px}
+.ios-list{background:#fff;border-radius:16px;overflow:hidden;margin-bottom:16px}
+.ios-list button{
+  display:flex;align-items:center;gap:12px;width:100%;text-align:left;
+  border:none;background:#fff;min-height:54px;padding:12px 16px;
+  font-size:16px;color:var(--ios-label);border-bottom:1px solid var(--ios-sep);
+}
+.ios-list button:last-child{border-bottom:none}
+.ios-list button.active{color:var(--ios-blue);font-weight:700}
+.ios-list button.danger{color:var(--ios-red)}
+.ios-list .chev{margin-left:auto;font-size:22px;color:rgba(60,60,67,.35)}
+.sheet-close{width:100%;min-height:52px;background:#fff;color:var(--ios-blue);font-size:16px}
+@media(prefers-reduced-motion:reduce){.sheet{animation:none}}
+@media print{
+  .sidebar,.tabbar,.sheet-bg,.topbar{display:none!important}
+  .app-shell .app-main{margin-left:0!important}
+  body{background:#fff}
+}

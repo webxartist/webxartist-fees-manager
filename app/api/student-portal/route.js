@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getDb, hasMongo } from '../../../lib/mongodb';
+import { currentBill, todayIST } from '../../../lib/billing';
 
 export const dynamic = 'force-dynamic';
 
@@ -114,6 +115,7 @@ export async function POST(req) {
   });
   const nextAlloc = allocated.find((a) => a.balance > 0) || null;
   const next = nextAlloc ? nextAlloc.inv : null;
+  const bill = currentBill(allocated.map((a) => ({ ...a.inv, balance: a.balance })), todayIST());
   const credit = Math.max(0, paid - total);
 
   let present = 0, marked = 0;
@@ -135,6 +137,11 @@ export async function POST(req) {
       remaining: Math.max(0, total - paid),
       advanceCredit: credit,
       nextDue: next ? { date: next.due || '', amount: nextAlloc.balance } : null,
+      currentBill: bill.totalPayable > 0 ? {
+        previousPending: bill.previousAmount, previousMonths: bill.previousMonths,
+        currentAmount: bill.currentAmount, totalPayable: bill.totalPayable,
+        dueDate: bill.currentDue, status: bill.status,
+      } : null,
       attendancePercent: marked ? Math.round((present / marked) * 100) : null,
       attendanceMarkedDays: marked,
     },

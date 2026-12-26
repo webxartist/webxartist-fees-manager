@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SEED } from '../lib/seed';
+import { allocatePayments, balanceOf as balanceOfAlloc, currentBill, invoiceStatus, isValidISODate, addMonthsISO } from '../lib/billing';
 
 const BUSINESS = {
   name: 'WebXArtist Institute & Agency',
@@ -26,17 +27,6 @@ const copyText = async (text) => {
 const inr = (n) => 'Rs. ' + Number(n || 0).toLocaleString('en-IN');
 const fmtDate = (d) => (d ? new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }) : '-');
 const todayISO = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-// Add whole months to a YYYY-MM-DD date keeping the same day-of-month,
-// clamped to the target month's last day (31 Jan + 1 month = 28/29 Feb,
-// never 3 Mar). Pure string/date maths: no timezone day-shift.
-const addMonthsISO = (iso, months) => {
-  const [y, m, d] = String(iso).split('-').map(Number);
-  const total = (y * 12 + (m - 1)) + months;
-  const ny = Math.floor(total / 12); const nm = (total % 12) + 1;
-  const lastDay = new Date(Date.UTC(ny, nm, 0)).getUTCDate();
-  const nd = Math.min(d, lastDay);
-  return ny + '-' + String(nm).padStart(2, '0') + '-' + String(nd).padStart(2, '0');
-};
 const DEFAULT_CATEGORIES = ['Web Development', '360 Digital Marketing', 'Core Concepts of Computer', 'Graphic Designing'];
 const DEFAULT_CLIENT_CATEGORIES = ['Web Development', '360 Digital Marketing', 'Graphic Designing', 'Social Media Creatives'];
 const inferClientCategory = (person) => {
@@ -165,46 +155,24 @@ export default function Home() {
   // ever negative and dashboard / category / profile / Collect Now /
   // invoice list / WhatsApp / CSV all show the same net numbers.
   // paidOf(invId) = amount allocated to that invoice (0..invoice amount).
-  const allocByInvoice = (() => {
-    const map = {};
-    const byPerson = new Map();
-    data.invoices.forEach((inv) => {
-      if (!byPerson.has(inv.personId)) byPerson.set(inv.personId, []);
-      byPerson.get(inv.personId).push(inv);
-    });
-    byPerson.forEach((invs) => {
-      const sorted = [...invs].sort((a, b) => (a.due || '').localeCompare(b.due || '') || a.id - b.id);
-      const invIds = new Set(sorted.map((i) => i.id));
-      let pool = data.payments
-        .filter((pay) => invIds.has(pay.invoiceId))
-        .reduce((sum, pay) => sum + Number(pay.amount || 0), 0);
-      sorted.forEach((inv) => {
-        const amt = Number(inv.amount || 0);
-        const allocated = Math.max(0, Math.min(amt, pool));
-        map[inv.id] = allocated;
-        pool -= allocated;
-      });
-    });
-    return map;
-  })();
+  const allocByInvoice = allocatePayments(data.invoices, data.payments);
   const paidOf = (invId) => allocByInvoice[invId] || 0;
-  const balanceOfInv = (inv) => Math.max(0, Number(inv.amount || 0) - paidOf(inv.id));
-  const statusOf = (inv) => {
-    const bal = balanceOfInv(inv);
-    if (bal <= 0) return 'paid';
-    if (inv.due < todayISO()) return 'overdue';
-    return 'unpaid';
-  };
+  const balanceOfInv = (inv) => balanceOfAlloc(inv, allocByInvoice);
+  // Overdue ONLY if due date < today IST and balance > 0 (see lib/billing).
+  const statusOf = (inv) => invoiceStatus(inv, balanceOfInv(inv), todayISO());
+  const billOf = (pid) => currentBill(
+    data.invoices.filter((i) => i.personId === pid)
+      .map((i) => ({ ...i, balance: balanceOfInv(i) })), todayISO());
 
   const personStats = (pid) => {
-    const invs = data.invoices.filter((i) => i.personId === pid).sort((a, b) => a.due.localeCompare(b.due) || a.id - b.id);
+    const invs = data.invoices.filter((i) => i.personId === pid).sort((a, b) => String(isValidISODate(a.due) ? a.due : '9999-12-31').localeCompare(String(isValidISODate(b.due) ? b.due : '9999-12-31')) || a.id - b.id);
     const total = invs.reduce((s, i) => s + Number(i.amount || 0), 0);
     const payments = data.payments.filter((pay) => invs.some((i) => i.id === pay.invoiceId)).sort((a, b) => b.id - a.id);
     const paid = payments.reduce((s, pay) => s + Number(pay.amount || 0), 0);
     const remaining = Math.max(0, total - paid);
     const credit = Math.max(0, paid - total);
     const next = invs.find((i) => balanceOfInv(i) > 0) || null;
-    return { invs, total, paid, remaining, credit, advance: credit, next, nextBalance: next ? balanceOfInv(next) : 0, payments, pct: total > 0 ? Math.min(100, Math.round((paid / total) * 100)) : 0 };
+    return { invs, total, paid, remaining, credit, advance: credit, next, nextBalance: next ? balanceOfInv(next) : 0, bill: billOf(pid), payments, pct: total > 0 ? Math.min(100, Math.round((paid / total) * 100)) : 0 };
   };
   const openProfile = (pid) => { setProfileId(pid); setDoc(null); setMenuOpen(false); if (typeof window !== 'undefined') window.scrollTo({ top: 0 }); };
 
@@ -216,7 +184,7 @@ export default function Home() {
       const bal = balanceOfInv(inv);
       if (bal > 0) {
         if (person(inv.personId).kind === 'client') agencyDue += bal; else instDue += bal;
-        if (inv.due < todayISO()) overduePeople.add(inv.personId);
+        if (isValidISODate(inv.due) && inv.due < todayISO()) overduePeople.add(inv.personId);
       }
     });
     let instCollected = 0, agencyCollected = 0;
@@ -244,28 +212,21 @@ export default function Home() {
   // shows how many months are pending, the pending amount and the total
   // outstanding. Sorted by each person's oldest unpaid due date.
   const collectNow = (() => {
-    const today = todayISO();
-    const byPerson = new Map();
-    data.invoices
-      .filter((inv) => balanceOfInv(inv) > 0)
-      .sort((a, b) => (a.due || '').localeCompare(b.due || '') || a.id - b.id)
-      .forEach((inv) => {
-        if (!byPerson.has(inv.personId)) byPerson.set(inv.personId, []);
-        byPerson.get(inv.personId).push(inv);
-      });
-    return [...byPerson.entries()].map(([personId, unpaid]) => {
-      const pending = unpaid.filter((inv) => inv.due && inv.due <= today);
-      const balanceOf = balanceOfInv;
+    const ids = [...new Set(data.invoices.filter((inv) => balanceOfInv(inv) > 0).map((inv) => inv.personId))];
+    return ids.map((personId) => {
+      const unpaid = data.invoices.filter((inv) => inv.personId === personId && balanceOfInv(inv) > 0)
+        .sort((a, b) => String(isValidISODate(a.due) ? a.due : '9999-12-31').localeCompare(String(isValidISODate(b.due) ? b.due : '9999-12-31')) || a.id - b.id);
+      const bill = billOf(personId);
+      const dueNow = bill.status === 'overdue' || bill.status === 'due-today';
       return {
-        personId,
-        oldest: unpaid[0],
-        pendingMonths: pending.length,
-        pendingAmount: pending.reduce((s, inv) => s + balanceOf(inv), 0),
-        nextAmount: balanceOf(unpaid[0]),
-        totalOutstanding: unpaid.reduce((s, inv) => s + balanceOf(inv), 0),
-        remainingMonths: unpaid.length,
+        personId, bill, oldest: unpaid[0],
+        pendingMonths: dueNow ? bill.payableMonths : 0,
+        pendingAmount: dueNow ? bill.totalPayable : 0,
+        nextAmount: bill.currentAmount,
+        totalOutstanding: bill.totalOutstanding,
+        remainingMonths: bill.remainingMonths,
       };
-    }).sort((a, b) => (a.oldest.due || '').localeCompare(b.oldest.due || ''));
+    }).sort((a, b) => String(a.bill.oldestDue || a.bill.currentDue || '9999-12-31').localeCompare(String(b.bill.oldestDue || b.bill.currentDue || '9999-12-31')));
   })();
 
   function waLink(inv) {
@@ -275,9 +236,7 @@ export default function Home() {
     const unpaid = st.invs.filter((i) => balanceOfInv(i) > 0);
     const isClient = p.kind === 'client';
     const monthlyBilling = !isClient || billingType(p) === 'Monthly';
-    const today = todayISO();
-    const overdue = unpaid.filter((i) => i.due && i.due <= today);
-    const overdueAmount = overdue.reduce((sum, i) => sum + balanceOfInv(i), 0);
+    const bill = st.bill;
     const next = unpaid[0] || inv;
 
     // Remaining months: number of unpaid instalments if the fees were split
@@ -312,30 +271,28 @@ export default function Home() {
     lines.push(`${isClient ? 'Service' : 'Course'}: ${p.course || inv.title}`);
     if (!isClient && durationMonths(p)) lines.push(`Course Duration: ${durationMonths(p)} ${durationMonths(p) === 1 ? 'month' : 'months'}`);
     if (isClient) lines.push(`Billing: ${billingType(p)}`);
+    // Merged current bill: previous pending + current month = total
+    // payable now. Future instalments stay in Total Outstanding only.
+    if (bill.previousAmount > 0) {
+      lines.push(`Previous Pending: ${inr(bill.previousAmount)} (${bill.previousMonths} ${bill.previousMonths === 1 ? 'month' : 'months'})`);
+      lines.push(`Current Month: ${inr(bill.currentAmount)}`);
+      lines.push(`Total Payable Now: ${inr(bill.totalPayable)}`);
+    } else if (bill.status === 'overdue' || bill.status === 'due-today') {
+      lines.push(`${bill.status === 'due-today' ? 'Due Today' : 'Payment Pending'}: ${inr(bill.totalPayable)}`);
+    } else {
+      lines.push(`Due Amount: ${inr(bill.currentAmount || balanceOfInv(next))}`);
+    }
+    lines.push(`Total Outstanding: ${inr(totalRemaining)}`);
     if (monthlyBilling) {
-      if (overdue.length > 0) {
-        lines.push(`Payment Pending: ${overdue.length} ${overdue.length === 1 ? 'month' : 'months'} (${inr(overdueAmount)})`);
-      } else {
-        lines.push(`Due Amount: ${inr(balanceOfInv(next))}`);
-      }
-      lines.push(`Total Outstanding: ${inr(totalRemaining)}`);
       lines.push(`Monthly Amount: ${inr(monthlyAmount)}`);
       lines.push(`Remaining: ${months} ${months === 1 ? 'month' : 'months'}`);
-      lines.push(`Due Date: ${fmtDate(overdue.length > 0 ? overdue[0].due : next.due)}`);
-    } else {
-      if (overdue.length > 0) {
-        lines.push(`Payment Pending: ${overdue.length} ${overdue.length === 1 ? 'invoice' : 'invoices'} (${inr(overdueAmount)})`);
-        lines.push(`Total Outstanding: ${inr(totalRemaining)}`);
-      } else {
-        lines.push(`Amount Due: ${inr(totalRemaining)}`);
-      }
-      lines.push(`Due Date: ${fmtDate(overdue.length > 0 ? overdue[0].due : next.due)}`);
     }
+    if (bill.currentDue) lines.push(`Due Date: ${fmtDate(bill.currentDue)}`);
     if (data.settings.upiId) {
       lines.push(`Pay via UPI: ${data.settings.upiId}`);
-      lines.push(`UPI Payment Link: ${upiPayLink(data.settings.upiId, overdueAmount > 0 ? overdueAmount : balanceOfInv(next))}`);
+      lines.push(`UPI Payment Link: ${upiPayLink(data.settings.upiId, bill.totalPayable > 0 ? bill.totalPayable : balanceOfInv(next))}`);
     }
-    lines.push(overdue.length > 0 ? 'Please clear the pending payment at the earliest. Thank you!' : 'Please pay by the due date. Thank you!');
+    lines.push(bill.status === 'overdue' ? 'Please clear the pending payment at the earliest. Thank you!' : 'Please pay by the due date. Thank you!');
     const msg = lines.join('\n');
     const num = (p.phone || '').replace(/\D/g, '');
     return `https://wa.me/${num ? (num.length === 10 ? '91' + num : num) : ''}?text=${encodeURIComponent(msg)}`;
@@ -373,9 +330,16 @@ export default function Home() {
 
   const isAgency = section === 'agency';
   const sectionKind = isAgency ? 'client' : 'student';
+  const TAB_ICONS = { dashboard: '▦', students: '👥', clients: '💼', enquiries: '✉️', projects: '🗂️', quotations: '🧾', reports: '📊', expenses: '💸', attendance: '✅', certificates: '🎓', invoices: '📄', payments: '💳', settings: '⚙️' };
   const tabs = !section ? [] : isAgency
     ? [['dashboard', 'Dashboard'], ['clients', 'Clients'], ['projects', 'Projects'], ['quotations', 'Quotations'], ['reports', 'Reports'], ['expenses', 'Expenses'], ['invoices', 'Invoices'], ['payments', 'Payments'], ['settings', 'Settings']]
     : [['dashboard', 'Dashboard'], ['students', 'Students'], ['enquiries', 'Enquiries'], ['expenses', 'Expenses'], ['attendance', 'Attendance'], ['certificates', 'Certificates'], ['invoices', 'Invoices'], ['payments', 'Payments'], ['settings', 'Settings']];
+  // iOS bottom tab bar (mobile): Dashboard, Students/Clients,
+  // Enquiries/Projects, More. Everything else lives in the More sheet;
+  // desktop sidebar shows all tabs.
+  const primaryTabs = tabs.slice(0, 3);
+  const moreTabs = tabs.slice(3);
+  const goTab = (k) => { setTab(k); setMenuOpen(false); setDoc(null); setProfileId(null); setSelectedCategory(null); setSelectedClientCategory(null); if (typeof window !== 'undefined') window.scrollTo({ top: 0 }); };
   const inSection = (pid) => (person(pid).kind === 'client') === isAgency;
   const sectionCollectNow = collectNow.filter((row) => inSection(row.personId));
   const sectionInvoices = data.invoices.filter((inv) => inSection(inv.personId));
@@ -427,18 +391,40 @@ export default function Home() {
   }
 
   return (
-    <div>
+    <div className={'app-shell' + (section ? '' : ' no-section')}>
+      {section && (
+        <aside className="sidebar no-print" aria-label="Main navigation">
+          <div className="sidebar-brand">
+            <img src="/logo.jpg" alt="WebXArtist logo" />
+            <div><b>WebXArtist</b><span>{isAgency ? 'Agency' : 'Institute'} · Fees Manager</span></div>
+          </div>
+          <div className="segmented" role="group" aria-label="Switch section">
+            <button type="button" className={!isAgency ? 'active' : ''} onClick={() => openSection('institute')}>Institute</button>
+            <button type="button" className={isAgency ? 'active' : ''} onClick={() => openSection('agency')}>Agency</button>
+          </div>
+          <nav className="sidebar-nav">
+            {tabs.map(([k, label]) => (
+              <button key={k} type="button" className={tab === k && !profileId && !doc ? 'active' : ''} aria-current={tab === k ? 'page' : undefined} onClick={() => goTab(k)}>
+                <span className="nav-icon" aria-hidden="true">{TAB_ICONS[k]}</span>{label}
+              </button>
+            ))}
+          </nav>
+          <div className="sidebar-foot">
+            <button type="button" onClick={goHome}>⌂ Home / Switch</button>
+            <button type="button" onClick={doLogout}>Logout</button>
+          </div>
+        </aside>
+      )}
+      <div className="app-main">
       <header className="topbar">
         <img src="/logo.jpg" alt="WebXArtist logo" />
         <div className="brand"><b>WebXArtist{section ? (isAgency ? ' Agency' : ' Institute') : ''}</b><span>Fees &amp; Invoice Manager</span></div>
-        <button className="burger" type="button" aria-label={menuOpen ? 'Close menu' : 'Open menu'} aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? '✕' : '☰'}</button>
-        <nav className={'nav' + (menuOpen ? ' open' : '')}>
-          {section && <button onClick={goHome}>⌂ Home / Switch</button>}
-          {tabs.map(([k, label]) => (
-            <button key={k} className={tab === k ? 'active' : ''} onClick={() => { setTab(k); setMenuOpen(false); setDoc(null); setProfileId(null); setSelectedCategory(null); setSelectedClientCategory(null); }}>{label}</button>
-          ))}
-          <button onClick={doLogout}>Logout</button>
-        </nav>
+        {section && (
+          <div className="segmented topbar-segmented" role="group" aria-label="Switch section">
+            <button type="button" className={!isAgency ? 'active' : ''} onClick={() => openSection('institute')}>Institute</button>
+            <button type="button" className={isAgency ? 'active' : ''} onClick={() => openSection('agency')}>Agency</button>
+          </div>
+        )}
       </header>
 
       <main className="wrap">
@@ -473,7 +459,7 @@ export default function Home() {
         ) : doc && doc.type === 'report' ? (
           <ReportDocument report={doc.report} back={() => setDoc(null)} />
         ) : doc ? (
-          <Document doc={doc} data={data} person={person} paidOf={paidOf} statusOf={statusOf} back={() => setDoc(null)} />
+          <Document doc={doc} data={data} person={person} paidOf={paidOf} statusOf={statusOf} bill={billOf(doc.inv.personId)} back={() => setDoc(null)} />
         ) : profileId && person(profileId).id ? (
           <PersonProfile p={person(profileId)} st={personStats(profileId)} paidOf={paidOf} statusOf={statusOf} waLink={waLink}
             back={() => setProfileId(null)}
@@ -530,7 +516,7 @@ export default function Home() {
             </div>
             <div style={{ height: 14 }} />
             <InvoiceTable list={[...sectionInvoices].sort((a, b) => b.id - a.id)} person={person} paidOf={paidOf} statusOf={statusOf} waLink={waLink} onProfile={openProfile}
-              onPay={(inv) => setModal({ type: 'payment', inv })} onDoc={(inv) => setDoc({ type: 'invoice', inv })} empty="No invoices yet." />
+              onPay={(inv) => setModal({ type: 'payment', inv })} onDoc={(inv) => setDoc({ type: 'invoice', inv })} billOf={billOf} empty="No invoices yet." />
           </>
         ) : tab === 'payments' ? (
           <>
@@ -579,6 +565,43 @@ export default function Home() {
         <b>WebXArtist Institute &amp; Agency</b> · {BUSINESS.address} · {BUSINESS.phone} · {BUSINESS.website}
         <div style={{ marginTop: 6 }}>Website by WebXArtist</div>
       </footer>
+      </div>
+
+      {section && (
+        <nav className="tabbar no-print" aria-label="Main navigation">
+          {primaryTabs.map(([k, label]) => (
+            <button key={k} type="button" className={tab === k && !profileId && !doc ? 'active' : ''} aria-current={tab === k ? 'page' : undefined} onClick={() => goTab(k)}>
+              <span className="tab-icon" aria-hidden="true">{TAB_ICONS[k]}</span>
+              <span>{label}</span>
+            </button>
+          ))}
+          <button type="button" className={moreTabs.some(([k]) => k === tab) || menuOpen ? 'active' : ''} aria-haspopup="dialog" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>
+            <span className="tab-icon" aria-hidden="true">•••</span>
+            <span>More</span>
+          </button>
+        </nav>
+      )}
+
+      {section && menuOpen && (
+        <div className="sheet-bg no-print" onClick={() => setMenuOpen(false)}>
+          <div className="sheet" role="dialog" aria-modal="true" aria-label="More options" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-grabber" aria-hidden="true" />
+            <h3>More</h3>
+            <div className="ios-list">
+              {moreTabs.map(([k, label]) => (
+                <button key={k} type="button" className={tab === k ? 'active' : ''} onClick={() => goTab(k)}>
+                  <span className="nav-icon" aria-hidden="true">{TAB_ICONS[k]}</span>{label}<span className="chev" aria-hidden="true">›</span>
+                </button>
+              ))}
+            </div>
+            <div className="ios-list">
+              <button type="button" onClick={goHome}><span className="nav-icon" aria-hidden="true">⌂</span>Home / Switch Section<span className="chev" aria-hidden="true">›</span></button>
+              <button type="button" className="danger" onClick={doLogout}><span className="nav-icon" aria-hidden="true">⏻</span>Logout</button>
+            </div>
+            <button type="button" className="btn ghost sheet-close" onClick={() => setMenuOpen(false)}>Close</button>
+          </div>
+        </div>
+      )}
 
       {modal && (
         <div className="modal-bg" onClick={() => setModal(null)}>
@@ -953,22 +976,25 @@ function CollectNowTable({ list, person, waLink, onPay, empty, onProfile }) {
   if (!list.length) return <p style={{ color: '#64748b' }}>{empty}</p>;
   return (
     <div className="table-wrap"><table className="table">
-      <thead><tr><th>Name</th><th>Payment Pending</th><th>Total Outstanding</th><th>Due Date</th><th>Status</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Name</th><th>Current Bill (Previous + Current)</th><th>Total Outstanding</th><th>Due Date</th><th>Status</th><th>Actions</th></tr></thead>
       <tbody>
         {list.map((row) => {
           const p = person(row.personId);
+          const bill = row.bill || {};
           const isPending = row.pendingMonths > 0;
           const isClient = p.kind === 'client';
           const unit = isClient && billingType(p) !== 'Monthly' ? 'invoice' : 'month';
           return (
             <tr key={row.personId}>
               <td data-label="Name"><span>{onProfile ? <button type="button" className="name-link" onClick={() => onProfile(p.id)}>{p.name}</button> : p.name}<span className="sub" style={{ display: 'block' }}>{isClient ? 'Agency Client' : 'Institute Student'}{p.course ? ' · ' + p.course : ''}</span></span></td>
-              <td data-label="Payment Pending">{isPending
-                ? <span><b>{row.pendingMonths} {unit}{row.pendingMonths === 1 ? '' : 's'} pending</b><span className="sub" style={{ display: 'block' }}>{inr(row.pendingAmount)} not paid yet</span></span>
+              <td data-label="Current Bill">{bill.previousAmount > 0
+                ? <span><b>{inr(bill.totalPayable)} payable now</b><span className="sub" style={{ display: 'block' }}>Previous pending {inr(bill.previousAmount)} ({bill.previousMonths} {unit}{bill.previousMonths === 1 ? '' : 's'}) + Current {unit} {inr(bill.currentAmount)} = {inr(bill.totalPayable)}</span></span>
+                : isPending
+                ? <span><b>{inr(bill.totalPayable)} payable now</b><span className="sub" style={{ display: 'block' }}>{bill.status === 'due-today' ? 'Due today' : 'Current ' + unit + ' pending'}</span></span>
                 : <span><b>{inr(row.nextAmount)}</b><span className="sub" style={{ display: 'block' }}>next {unit} due</span></span>}</td>
               <td data-label="Total Outstanding"><span><b>{inr(row.totalOutstanding)}</b><span className="sub" style={{ display: 'block' }}>{row.remainingMonths} {unit}{row.remainingMonths === 1 ? '' : 's'} remaining</span></span></td>
-              <td data-label="Due Date">{fmtDate(row.oldest.due)}</td>
-              <td data-label="Status"><span className={'pill ' + (isPending ? 'overdue' : 'unpaid')}>{isPending ? 'pending' : 'upcoming'}</span></td>
+              <td data-label="Due Date">{fmtDate(bill.currentDue || row.oldest.due)}</td>
+              <td data-label="Status"><span className={'pill ' + (bill.status === 'overdue' ? 'overdue' : bill.status === 'due-today' ? 'due-today' : 'unpaid')}>{bill.status === 'due-today' ? 'due today' : bill.status === 'overdue' ? 'overdue' : 'upcoming'}</span></td>
               <td data-label="Actions" className="cell-actions"><div className="actions">
                 {onProfile && <button className="btn small ghost" onClick={() => onProfile(p.id)}>Profile</button>}
                 <button className="btn small" onClick={() => onPay(row.oldest)}>Collect</button>
@@ -982,7 +1008,7 @@ function CollectNowTable({ list, person, waLink, onPay, empty, onProfile }) {
   );
 }
 
-function InvoiceTable({ list, person, paidOf, statusOf, waLink, onPay, onDoc, empty, onProfile }) {
+function InvoiceTable({ list, person, paidOf, statusOf, waLink, onPay, onDoc, empty, onProfile, billOf }) {
   if (!list.length) return <p style={{ color: '#64748b' }}>{empty}</p>;
   return (
     <div className="table-wrap"><table className="table">
@@ -992,13 +1018,15 @@ function InvoiceTable({ list, person, paidOf, statusOf, waLink, onPay, onDoc, em
           const p = person(inv.personId);
           const bal = Math.max(0, inv.amount - paidOf(inv.id));
           const st = statusOf(inv);
+          const bill = billOf ? billOf(inv.personId) : null;
+          const isCurrentBill = bill && bal > 0 && bill.currentInvoices.some((i) => i.id === inv.id);
           return (
             <tr key={inv.id}>
-              <td data-label="Invoice"><span><b>{inv.number}</b><span className="sub" style={{ display: 'block' }}>{inv.title}</span></span></td>
+              <td data-label="Invoice"><span><b>{inv.number}</b><span className="sub" style={{ display: 'block' }}>{inv.title}</span>{isCurrentBill && bill.previousAmount > 0 && <span className="sub" style={{ display: 'block', fontWeight: 700, color: '#c62828' }}>Current bill: Previous {inr(bill.previousAmount)} + Current {inr(bill.currentAmount)} = {inr(bill.totalPayable)} payable</span>}</span></td>
               <td data-label="Name"><span>{onProfile ? <button type="button" className="name-link" onClick={() => onProfile(p.id)}>{p.name}</button> : p.name}<span className="sub" style={{ display: 'block' }}>{p.kind === 'client' ? 'Agency Client' : 'Institute Student'}</span></span></td>
               <td data-label="Due Date">{fmtDate(inv.due)}</td>
               <td data-label="Balance"><span><b>{inr(bal)}</b><span className="sub" style={{ display: 'block' }}>of {inr(inv.amount)}</span></span></td>
-              <td data-label="Status"><span className={'pill ' + st}>{st}</span></td>
+              <td data-label="Status"><span className={'pill ' + st}>{st === 'due-today' ? 'due today' : st}</span></td>
               <td data-label="Actions" className="cell-actions"><div className="actions">
                 <button className="btn small ghost" onClick={() => onDoc(inv)}>Invoice</button>
                 {bal > 0 && <button className="btn small" onClick={() => onPay(inv)}>Collect</button>}
@@ -1112,7 +1140,7 @@ function PeopleList({ kind, data, personStats, onAdd, onInvoice, onProfile, sele
                 </div>
                 <div className="progress" aria-label={`${st.pct}% paid`}><i style={{ width: st.pct + '%' }} /></div>
                 <div className="row between profile-foot">
-                  <span className="sub">{st.pct}% paid{st.credit > 0 ? ' · Advance ' + inr(st.credit) : st.next ? ` · Next due ${fmtDate(st.next.due)}` : st.total > 0 ? ' · Fully paid ✓' : ' · No invoice yet'}</span>
+                  <span className="sub">{st.pct}% paid{st.credit > 0 ? ' · Advance ' + inr(st.credit) : st.bill && st.bill.totalPayable > 0 ? ` · Current bill ${inr(st.bill.totalPayable)}${st.bill.previousAmount > 0 ? ' (incl. previous pending)' : ''} · ${fmtDate(st.bill.currentDue)}` : st.total > 0 ? ' · Fully paid ✓' : ' · No invoice yet'}</span>
                   <button className="btn small navy" onClick={(e) => { e.stopPropagation(); onInvoice(p); }}>+ New Invoice</button>
                 </div>
               </article>
@@ -1153,7 +1181,7 @@ function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay
         <div className="card"><div className="k">Total {isStudent ? 'Fees' : 'Billed'}</div><div className="v">{inr(st.total)}</div><div className="s">{st.invs.length} invoice(s)</div></div>
         <div className="card"><div className="k">Paid</div><div className="v green">{inr(st.paid)}</div><div className="s">{st.pct}% of total</div></div>
         <div className="card"><div className="k">Remaining</div><div className={'v ' + (st.remaining > 0 ? 'red' : 'green')}>{inr(st.remaining)}</div><div className="s">{st.remaining > 0 ? 'Balance to collect' : st.credit > 0 ? 'Advance / credit ' + inr(st.credit) : 'Fully paid ✓'}</div></div>
-        <div className="card"><div className="k">Next Instalment</div><div className="v" style={{ fontSize: 'clamp(19px,4vw,24px)' }}>{st.next ? fmtDate(st.next.due) : '—'}</div><div className="s">{st.next ? inr(Math.max(0, st.next.amount - paidOf(st.next.id))) + ' · ' + st.next.number : 'Nothing due'}</div></div>
+        <div className="card"><div className="k">Current Bill</div><div className="v" style={{ fontSize: 'clamp(19px,4vw,24px)' }}>{st.bill && st.bill.totalPayable > 0 ? inr(st.bill.totalPayable) : '—'}</div><div className="s">{st.bill && st.bill.previousAmount > 0 ? `Previous pending ${inr(st.bill.previousAmount)} + Current month ${inr(st.bill.currentAmount)} = ${inr(st.bill.totalPayable)} payable` : st.bill && st.bill.currentDue ? (st.bill.status === 'due-today' ? 'Due today · ' : st.bill.status === 'overdue' ? 'Overdue · ' : 'Due ') + fmtDate(st.bill.currentDue) : 'Nothing due'}</div></div>
       </div>
       <div className="progress-wrap">
         <div className="row between"><b>Payment progress</b><span>{st.pct}% paid</span></div>
@@ -1172,7 +1200,7 @@ function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay
                 <td data-label="Amount">{inr(inv.amount)}</td>
                 <td data-label="Paid"><b className="green">{inr(paid)}</b></td>
                 <td data-label="Balance"><b className={bal > 0 ? 'red' : 'green'}>{inr(bal)}</b></td>
-                <td data-label="Status"><span className={'pill ' + status}>{status}</span></td>
+                <td data-label="Status"><span className={'pill ' + status}>{status === 'due-today' ? 'due today' : status}</span></td>
                 <td data-label="Actions" className="cell-actions"><div className="actions">
                   <button className="btn small ghost" onClick={() => onDoc(inv)}>Invoice</button>
                   {bal > 0 && <button className="btn small" onClick={() => onPay(inv)}>Collect</button>}
@@ -1265,8 +1293,14 @@ function PersonForm({ kind, save, close, categories = DEFAULT_CATEGORIES, preset
 }
 
 function InvoiceForm({ data, presetPerson, save, close }) {
-  const [f, setF] = useState({ personId: presetPerson || (data.people[0] && data.people[0].id) || '', title: '', amount: '', due: todayISO(), count: 1 });
-  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const firstPerson = data.people.find((x) => x.id === presetPerson) || data.people[0];
+  const [f, setF] = useState({ personId: (firstPerson && firstPerson.id) || '', title: '', amount: '', due: (firstPerson && isValidISODate(firstPerson.startDate) ? firstPerson.startDate : todayISO()), count: 1 });
+  const set = (k) => (e) => {
+    if (k === 'personId') {
+      const p = data.people.find((x) => x.id === Number(e.target.value));
+      setF({ ...f, personId: e.target.value, due: p && isValidISODate(p.startDate) ? p.startDate : f.due });
+    } else setF({ ...f, [k]: e.target.value });
+  };
   return (
     <form onSubmit={(e) => { e.preventDefault(); const amt = Math.round(Number(f.amount)); if (!f.personId || !(amt > 0) || !f.due) return; save({ personId: Number(f.personId), title: f.title.trim(), amount: amt, due: f.due }, Math.min(60, Math.max(1, Math.round(Number(f.count) || 1)))); }}>
       <h3>New Invoice / Fee Bill</h3>
@@ -1279,7 +1313,7 @@ function InvoiceForm({ data, presetPerson, save, close }) {
         <div><label>Total Amount (Rs.) *</label><input required type="number" inputMode="numeric" min="1" value={f.amount} onChange={set('amount')} /></div>
         <div><label>Monthly Instalments</label><input type="number" inputMode="numeric" min="1" max="24" value={f.count} onChange={set('count')} /></div>
       </div>
-      <label>First Due Date</label><input type="date" value={f.due} onChange={set('due')} required />
+      <label>First Due Date (admission date — instalments monthly same date)</label><input type="date" value={f.due} onChange={set('due')} required />
       <div className="form-actions">
         <button className="btn" type="submit">Create Invoice</button>
         <button className="btn ghost" type="button" onClick={close}>Cancel</button>
@@ -1362,7 +1396,7 @@ function Settings({ data, setData }) {
   );
 }
 
-function Document({ doc, data, person, paidOf, statusOf, back }) {
+function Document({ doc, data, person, paidOf, statusOf, bill, back }) {
   const isReceipt = doc.type === 'receipt';
   const inv = doc.inv;
   const p = person(inv.personId);
@@ -1373,7 +1407,7 @@ function Document({ doc, data, person, paidOf, statusOf, back }) {
       <div className="row no-print" style={{ marginBottom: 16 }}>
         <button className="btn ghost" onClick={back}>← Back</button>
         <button className="btn navy" onClick={() => window.print()}>Print / Save PDF</button>
-        {data.settings.upiId && bal > 0 && <CopyUpiButton upiId={data.settings.upiId} amount={bal} />}
+        {data.settings.upiId && bal > 0 && <CopyUpiButton upiId={data.settings.upiId} amount={bill && bill.totalPayable > 0 ? bill.totalPayable : bal} />}
       </div>
       <div className="doc">
         <div className="doc-head">
@@ -1399,8 +1433,11 @@ function Document({ doc, data, person, paidOf, statusOf, back }) {
             {isReceipt && <tr><td><b>Amount Received</b></td><td><b>{inr(doc.pay.amount)}</b> on {fmtDate(doc.pay.date)} ({doc.pay.method})</td></tr>}
             <tr><td><b>Paid So Far</b></td><td>{inr(paid)}</td></tr>
             <tr><td><b>Balance Payable</b></td><td><b>{inr(bal)}</b></td></tr>
-            {!isReceipt && <tr><td><b>Status</b></td><td><span className={'pill ' + statusOf(inv)}>{statusOf(inv)}</span></td></tr>}
-            {data.settings.upiId && bal > 0 && <tr><td><b>Pay via UPI</b></td><td>{data.settings.upiId}<br /><a href={upiPayLink(data.settings.upiId, bal)} style={{ color: '#0b3d91', fontWeight: 700, textDecoration: 'underline' }}>Tap to pay {inr(bal)} via UPI</a></td></tr>}
+            {!isReceipt && bill && bill.previousAmount > 0 && <tr><td><b>Previous Pending</b></td><td>{inr(bill.previousAmount)} ({bill.previousMonths} {bill.previousMonths === 1 ? 'month' : 'months'})</td></tr>}
+            {!isReceipt && bill && bill.previousAmount > 0 && <tr><td><b>Current Month</b></td><td>{inr(bill.currentAmount)}</td></tr>}
+            {!isReceipt && bill && bill.totalPayable > 0 && <tr><td><b>Total Payable Now</b></td><td><b>{inr(bill.totalPayable)}</b>{bill.previousAmount > 0 ? ` (Previous ${inr(bill.previousAmount)} + Current ${inr(bill.currentAmount)})` : ''}</td></tr>}
+            {!isReceipt && <tr><td><b>Status</b></td><td><span className={'pill ' + statusOf(inv)}>{statusOf(inv) === 'due-today' ? 'due today' : statusOf(inv)}</span></td></tr>}
+            {data.settings.upiId && bal > 0 && <tr><td><b>Pay via UPI</b></td><td>{data.settings.upiId}<br /><a href={upiPayLink(data.settings.upiId, bill && bill.totalPayable > 0 ? bill.totalPayable : bal)} style={{ color: '#0b3d91', fontWeight: 700, textDecoration: 'underline' }}>Tap to pay {inr(bill && bill.totalPayable > 0 ? bill.totalPayable : bal)} via UPI</a></td></tr>}
           </tbody></table>
           <p style={{ marginTop: 18, color: '#64748b' }}>{data.settings.terms}</p>
           <p style={{ marginTop: 26 }}><b>{BUSINESS.name}</b><br /><span style={{ color: '#64748b' }}>Website by WebXArtist</span></p>

@@ -1,5 +1,5 @@
 import assert from 'node:assert';
-import { addMonthsISO, allocatePayments, balanceOf, currentBill, deleteInvoiceFromLedger, invoiceStatus, isValidISODate, regenerateSchedule, splitInstalments } from '../lib/billing.js';
+import { addMonthsISO, allocatePayments, balanceOf, currentBill, deleteInvoiceFromLedger, invoiceStatus, isValidISODate, regenerateSchedule, splitInstalments, instalmentSummary } from '../lib/billing.js';
 let n=0; const eq=(a,b,m)=>{assert.deepStrictEqual(a,b,m);n++;};
 const inv=(id,due,amount,personId=1)=>({id,personId,due,amount});
 const unpaid=(list,alloc)=>list.map(i=>({...i,balance:balanceOf(i,alloc)})).filter(i=>i.balance>0);
@@ -147,5 +147,27 @@ del=deleteInvoiceFromLedger([sagarInv[0]],sagarPay,1);               // only inv
 eq([del.invoices.length,del.payments.length],[0,0]);
 del=deleteInvoiceFromLedger(sagarInv,sagarPay,12345);                // unknown id: no-op
 eq([del.invoices.length,del.payments.length],[6,1]);
+
+// --- Instalment count control: different counts per student ---
+// Add Student auto-schedule (regenerateSchedule on a brand-new person, no invoices)
+for (const [total,count,expected] of [[10000,2,[5000,5000]],[15000,3,[5000,5000,5000]],[12000,5,[2400,2400,2400,2400,2400]],[9000,6,[1500,1500,1500,1500,1500,1500]],[10000,3,[3333,3333,3334]]]) {
+  const o=regenerateSchedule({person:{id:20,course:'Web Development',startDate:'2026-12-27'},invoices:[],payments:[],total,months:count,counters:{invoice:1,invNo:1},today:'2026-12-27'});
+  eq(o.invoices.map(i=>i.amount),expected);
+  eq(o.invoices.map(i=>i.due),expected.map((_,i)=>addMonthsISO('2026-12-27',i))); // monthly from admission
+  eq(instalmentSummary(o.invoices,[]),{total:count,paid:0,remaining:count});
+}
+// Edit instalment count 6 -> 3, same total, payments preserved
+out=regenerateSchedule({person:sagarPerson,invoices:sagarInv,payments:sagarPay,total:9000,months:3,counters:{invoice:100,invNo:100},today:'2026-12-27'});
+mine=out.invoices.filter(i=>i.personId===1);
+eq(mine.map(i=>i.amount),[3000,3000,3000]);
+eq(instalmentSummary(mine,out.payments),{total:3,paid:0,remaining:3}); // 1500 part-paid first -> still remaining
+alloc=allocatePayments(mine,out.payments);
+eq(unpaid(mine,alloc).reduce((a,i)=>a+i.balance,0),7500);              // paid preserved
+// summary: fully paid instalments count, part-paid does not
+eq(instalmentSummary(sagarInv,sagarPay),{total:6,paid:0,remaining:6}); // 1500 of 1583 = part
+out=regenerateSchedule({person:sagarPerson,invoices:sagarInv,payments:sagarPay,total:9000,months:6,counters:{invoice:100,invNo:100},today:'2026-12-27'});
+eq(instalmentSummary(out.invoices.filter(i=>i.personId===1),out.payments),{total:6,paid:1,remaining:5});
+eq(instalmentSummary([],[]),{total:0,paid:0,remaining:0});
+eq(instalmentSummary(sagarInv,[{invoiceId:1,amount:99999}]),{total:6,paid:6,remaining:0}); // overpay covers all
 
 console.log(`billing tests: ${n} passed`);

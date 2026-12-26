@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SEED } from '../lib/seed';
-import { allocatePayments, balanceOf as balanceOfAlloc, currentBill, invoiceStatus, isValidISODate, addMonthsISO, splitInstalments, regenerateSchedule, deleteInvoiceFromLedger } from '../lib/billing';
+import { allocatePayments, balanceOf as balanceOfAlloc, currentBill, invoiceStatus, isValidISODate, addMonthsISO, splitInstalments, regenerateSchedule, deleteInvoiceFromLedger, instalmentSummary } from '../lib/billing';
 
 const BUSINESS = {
   name: 'WebXArtist Institute & Agency',
@@ -67,6 +67,8 @@ const durationLabel = (person) => {
   const n = durationMonths(person);
   return n ? `Duration: ${n} ${n === 1 ? 'month' : 'months'}` : '';
 };
+const instalmentLabel = (st) => st && st.instalments
+  ? `Instalments: ${st.instalments.total} total · ${st.instalments.paid} paid · ${st.instalments.remaining} remaining` : '';
 const categoriesOf = (data) => {
   const seen = new Set(); const out = [];
   const add = (name) => { const n = String(name || '').trim(); if (n && !seen.has(n.toLowerCase())) { seen.add(n.toLowerCase()); out.push(n); } };
@@ -172,7 +174,7 @@ export default function Home() {
     const remaining = Math.max(0, total - paid);
     const credit = Math.max(0, paid - total);
     const next = invs.find((i) => balanceOfInv(i) > 0) || null;
-    return { invs, total, paid, remaining, credit, advance: credit, next, nextBalance: next ? balanceOfInv(next) : 0, bill: billOf(pid), payments, pct: total > 0 ? Math.min(100, Math.round((paid / total) * 100)) : 0 };
+    return { invs, total, paid, remaining, credit, advance: credit, next, nextBalance: next ? balanceOfInv(next) : 0, bill: billOf(pid), payments, instalments: instalmentSummary(invs, payments), pct: total > 0 ? Math.min(100, Math.round((paid / total) * 100)) : 0 };
   };
   const openProfile = (pid) => { setProfileId(pid); setDoc(null); setMenuOpen(false); if (typeof window !== 'undefined') window.scrollTo({ top: 0 }); };
 
@@ -636,23 +638,55 @@ export default function Home() {
               setModal(null);
             }} />}
             {modal.type === 'person' && <PersonForm kind={modal.kind} preset={modal.preset} categories={modal.kind === 'client' ? clientCategoriesOf(data) : categoriesOf(data)} presetCategory={modal.category || (modal.kind === 'client' ? selectedClientCategory : selectedCategory)} close={() => setModal(null)} save={(p) => {
-              setData((d) => ({
+              setData((d) => {
+                const newPerson = { ...p, id: d.counters.person };
+                delete newPerson.totalFees;
+                // Student with Total Fees + Number of Instalments chosen in
+                // the form: auto-create the monthly schedule from the
+                // admission date (round split, last adjusts). Clients and
+                // students without fees entered get no schedule here.
+                const sched = modal.kind === 'student' && p.totalFees > 0 && p.instalmentCount > 0
+                  ? regenerateSchedule({ person: newPerson, invoices: d.invoices, payments: d.payments, total: p.totalFees, months: p.instalmentCount, counters: d.counters, today: todayISO() })
+                  : null;
+                return {
                 ...d,
-                people: [...d.people, { ...p, id: d.counters.person }],
-                counters: { ...d.counters, person: d.counters.person + 1 },
+                people: [...d.people, newPerson],
+                invoices: sched ? sched.invoices : d.invoices,
+                payments: sched ? sched.payments : d.payments,
+                counters: { ...(sched ? sched.counters : d.counters), person: d.counters.person + 1 },
                 // Converting an enquiry to a student marks that enquiry done
                 // and records which student record it became, so the enquiry
                 // shows "Enrolled" and cannot be converted twice.
                 enquiries: modal.enquiryId
                   ? (Array.isArray(d.enquiries) ? d.enquiries : []).map((x) => x.id === modal.enquiryId ? { ...x, status: 'Admission Done', convertedStudentId: d.counters.person } : x)
                   : d.enquiries,
-              }));
+                };
+              });
               setModal(null);
             }} />}
-            {modal.type === 'editPerson' && person(modal.personId).id && <PersonForm kind={person(modal.personId).kind === 'client' ? 'client' : 'student'} initial={person(modal.personId)} categories={person(modal.personId).kind === 'client' ? clientCategoriesOf(data) : categoriesOf(data)} close={() => setModal(null)} save={(edited) => {
-              // Update ONLY profile fields. Invoices, payments, amounts and
-              // dates are never touched by an edit.
-              setData((d) => ({ ...d, people: d.people.map((x) => x.id === modal.personId ? { ...x, name: edited.name, phone: edited.phone, studentId: edited.studentId, course: edited.course, category: edited.category, batch: edited.batch, address: edited.address, status: edited.status, startDate: edited.startDate || x.startDate, ...(x.kind === 'client' ? { billingType: edited.billingType } : (edited.durationMonths ? { durationMonths: edited.durationMonths } : { durationMonths: undefined })) } : x) }));
+            {modal.type === 'editPerson' && person(modal.personId).id && <PersonForm kind={person(modal.personId).kind === 'client' ? 'client' : 'student'} initial={person(modal.personId)} initialStats={personStats(modal.personId)} categories={person(modal.personId).kind === 'client' ? clientCategoriesOf(data) : categoriesOf(data)} close={() => setModal(null)} save={(edited) => {
+              // Profile fields update always. For a student, if Total Fees
+              // or Number of Instalments changed, the schedule regenerates
+              // monthly from the admission date and payments are preserved
+              // (waterfall reallocates). Unchanged = schedule untouched, so
+              // custom invoice amounts/dates survive a normal profile edit.
+              // Clients (Monthly/One-Time) are never touched here.
+              setData((d) => {
+                const cur = d.people.find((x) => x.id === modal.personId) || {};
+                const updated = { ...cur, name: edited.name, phone: edited.phone, studentId: edited.studentId, course: edited.course, category: edited.category, batch: edited.batch, address: edited.address, status: edited.status, startDate: edited.startDate || cur.startDate, ...(cur.kind === 'client' ? { billingType: edited.billingType } : { durationMonths: edited.durationMonths || undefined, instalmentCount: edited.instalmentCount || cur.instalmentCount }) };
+                const curInvs = d.invoices.filter((i) => i.personId === modal.personId);
+                const curTotal = curInvs.reduce((sum, i) => sum + Number(i.amount || 0), 0);
+                const feesChanged = cur.kind !== 'client' && edited.totalFees > 0 && edited.instalmentCount > 0
+                  && (edited.totalFees !== curTotal || edited.instalmentCount !== curInvs.length);
+                const sched = feesChanged
+                  ? regenerateSchedule({ person: updated, invoices: d.invoices, payments: d.payments, total: edited.totalFees, months: edited.instalmentCount, counters: d.counters, today: todayISO() })
+                  : null;
+                return { ...d,
+                  people: d.people.map((x) => x.id === modal.personId ? updated : x),
+                  invoices: sched ? sched.invoices : d.invoices,
+                  payments: sched ? sched.payments : d.payments,
+                  counters: sched ? sched.counters : d.counters };
+              });
               if (person(modal.personId).kind === 'client') setSelectedClientCategory(edited.category); else setSelectedCategory(edited.category);
               setModal(null);
             }} />}
@@ -702,7 +736,7 @@ export default function Home() {
                 const per = d.people.find((x) => x.id === modal.personId) || {};
                 const out = regenerateSchedule({ person: per, invoices: d.invoices, payments: d.payments, total, months, counters: d.counters, today: todayISO() });
                 return { ...d, invoices: out.invoices, payments: out.payments, counters: out.counters,
-                  people: d.people.map((x) => x.id === modal.personId && x.kind !== 'client' ? { ...x, durationMonths: months } : x) };
+                  people: d.people.map((x) => x.id === modal.personId && x.kind !== 'client' ? { ...x, instalmentCount: months } : x) };
               });
               setModal(null);
             }} />}
@@ -849,6 +883,9 @@ function Enquiries({ data, setData, onAdd, onConvert, askConfirm }) {
 function EnquiryForm({ save, close }) {
   const [f, setF] = useState({ name: '', phone: '', course: '', date: todayISO(), status: 'New', note: '', followUpDate: todayISO() });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const feeTotal = Math.round(Number(f.totalFees) || 0);
+  const feeCount = Math.min(60, Math.max(0, Math.round(Number(f.instalmentCount) || 0)));
+  const feeSplit = kind === 'student' && feeTotal > 0 && feeCount >= 1 ? splitInstalments(feeTotal, feeCount) : [];
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (f.name.trim()) save({ ...f, name: f.name.trim() }); }}>
       <h3>Add Enquiry</h3>
@@ -1172,6 +1209,7 @@ function PeopleList({ kind, data, personStats, onAdd, onInvoice, onProfile, sele
                   <div><span>Paid</span><b className="green">{inr(st.paid)}</b></div>
                   <div><span>Remaining</span><b className={st.remaining > 0 ? 'red' : 'green'}>{inr(st.remaining)}</b></div>
                 </div>
+                {isStudent && st.instalments.total > 0 && <div className="sub" style={{ marginTop: 8, fontWeight: 600 }}>{instalmentLabel(st)}</div>}
                 <div className="progress" aria-label={`${st.pct}% paid`}><i style={{ width: st.pct + '%' }} /></div>
                 <div className="row between profile-foot">
                   <span className="sub">{st.pct}% paid{st.credit > 0 ? ' · Advance ' + inr(st.credit) : st.bill && st.bill.totalPayable > 0 ? ` · Current bill ${inr(st.bill.totalPayable)}${st.bill.previousAmount > 0 ? ' (incl. previous pending)' : ''} · ${fmtDate(st.bill.currentDue)}` : st.total > 0 ? ' · Fully paid ✓' : ' · No invoice yet'}</span>
@@ -1213,7 +1251,7 @@ function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay
         </div>
       </section>
       <div className="cards">
-        <div className="card"><div className="k">Total {isStudent ? 'Fees' : 'Billed'}</div><div className="v">{inr(st.total)}</div><div className="s">{st.invs.length} invoice(s)</div></div>
+        <div className="card"><div className="k">Total {isStudent ? 'Fees' : 'Billed'}</div><div className="v">{inr(st.total)}</div><div className="s">{isStudent && st.instalments.total > 0 ? instalmentLabel(st) : st.invs.length + ' invoice(s)'}</div></div>
         <div className="card"><div className="k">Paid</div><div className="v green">{inr(st.paid)}</div><div className="s">{st.pct}% of total</div></div>
         <div className="card"><div className="k">Remaining</div><div className={'v ' + (st.remaining > 0 ? 'red' : 'green')}>{inr(st.remaining)}</div><div className="s">{st.remaining > 0 ? 'Balance to collect' : st.credit > 0 ? 'Advance / credit ' + inr(st.credit) : 'Fully paid ✓'}</div></div>
         <div className="card"><div className="k">Current Bill</div><div className="v" style={{ fontSize: 'clamp(19px,4vw,24px)' }}>{st.bill && st.bill.totalPayable > 0 ? inr(st.bill.totalPayable) : '—'}</div><div className="s">{st.bill && st.bill.previousAmount > 0 ? `Previous pending ${inr(st.bill.previousAmount)} + Current month ${inr(st.bill.currentAmount)} = ${inr(st.bill.totalPayable)} payable` : st.bill && st.bill.currentDue ? (st.bill.status === 'current' ? 'Current month · ' : st.bill.status === 'overdue' ? 'Overdue · ' : 'Due ') + fmtDate(st.bill.currentDue) : 'Nothing due'}</div></div>
@@ -1222,7 +1260,7 @@ function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay
         <div className="row between"><b>Payment progress</b><span>{st.pct}% paid</span></div>
         <div className="progress large"><i style={{ width: st.pct + '%' }} /></div>
       </div>
-      <h2>Instalment Schedule</h2>
+      <h2>Instalment Schedule{isStudent && st.instalments.total > 0 ? ' — ' + instalmentLabel(st) : ''}</h2>
       {st.invs.length === 0 ? <p style={{ color: '#64748b' }}>No invoices yet for {p.name}. Use + New Invoice to add fees.</p> : (
         <div className="table-wrap"><table className="table">
           <thead><tr><th>Invoice</th><th>Due Date</th><th>Amount</th><th>Paid</th><th>Balance</th><th>Status</th><th>Actions</th></tr></thead>
@@ -1286,7 +1324,7 @@ function CategoryForm({ save, close, kind }) {
   );
 }
 
-function PersonForm({ kind, save, close, categories = DEFAULT_CATEGORIES, presetCategory, initial, preset }) {
+function PersonForm({ kind, save, close, categories = DEFAULT_CATEGORIES, presetCategory, initial, preset, initialStats }) {
   const editing = Boolean(initial && initial.id);
   const initialCategory = editing ? (kind === 'client' ? inferClientCategory(initial) : inferCategory(initial)) : '';
   const presetCat = !editing && preset && preset.category ? preset.category : '';
@@ -1295,12 +1333,14 @@ function PersonForm({ kind, save, close, categories = DEFAULT_CATEGORIES, preset
   const [f, setF] = useState(editing ? {
     kind, name: initial.name || '', phone: initial.phone || '', studentId: initial.studentId || '', course: initial.course || '',
     durationMonths: durationMonths(initial) || '', batch: initial.batch || '', address: initial.address || '',
+    totalFees: initialStats && initialStats.total > 0 ? initialStats.total : '',
+    instalmentCount: initial.instalmentCount || (initialStats && initialStats.invs.length) || '',
     startDate: initial.startDate || todayISO(), category: initialCategory || categories[0] || 'Web Development',
     status: studentStatus(initial), billingType: billingType(initial),
   } : {
     kind,
     name: (preset && preset.name) || '', phone: (preset && preset.phone) || '', studentId: '',
-    course: (preset && preset.course) || '', durationMonths: '',
+    course: (preset && preset.course) || '', durationMonths: '', totalFees: (preset && preset.totalFees) || '', instalmentCount: (preset && preset.instalmentCount) || '',
     batch: (preset && preset.batch) || '', address: (preset && preset.address) || '',
     startDate: todayISO(),
     category: presetCat || presetCategory || categories[0] || 'Web Development',
@@ -1308,7 +1348,7 @@ function PersonForm({ kind, save, close, categories = DEFAULT_CATEGORIES, preset
   });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   return (
-    <form onSubmit={(e) => { e.preventDefault(); if (!f.name.trim()) return; const payload = { ...f, name: f.name.trim(), phone: (f.phone || '').trim(), studentId: (f.studentId || '').trim(), course: (f.course || '').trim(), batch: (f.batch || '').trim(), address: (f.address || '').trim() }; if (kind === 'student') { const n = Math.round(Number(f.durationMonths)); if (Number.isFinite(n) && n > 0) payload.durationMonths = n; else delete payload.durationMonths; } else { delete payload.durationMonths; } save(payload); }}>
+    <form onSubmit={(e) => { e.preventDefault(); if (!f.name.trim()) return; const payload = { ...f, name: f.name.trim(), phone: (f.phone || '').trim(), studentId: (f.studentId || '').trim(), course: (f.course || '').trim(), batch: (f.batch || '').trim(), address: (f.address || '').trim() }; if (kind === 'student') { const n = Math.round(Number(f.durationMonths)); if (Number.isFinite(n) && n > 0) payload.durationMonths = n; else delete payload.durationMonths; const tf = Math.round(Number(f.totalFees)); const ic = Math.min(60, Math.round(Number(f.instalmentCount))); if (tf > 0 && !(ic >= 1)) { window.alert('Please enter Number of Instalments (e.g. 2, 3, 5 or 6) for the total fees.'); return; } if (ic >= 1 && !(tf > 0)) { window.alert('Please enter Total Fees for the instalments.'); return; } payload.totalFees = tf > 0 ? tf : 0; if (ic >= 1) payload.instalmentCount = ic; else delete payload.instalmentCount; } else { delete payload.durationMonths; delete payload.totalFees; delete payload.instalmentCount; } save(payload); }}>
       <h3>{editing ? 'Edit' : 'Add'} {kind === 'student' ? 'Student' : 'Client'}{editing ? ' Profile' : ''}</h3>
       <label>Full Name *</label><input required value={f.name} onChange={set('name')} placeholder="e.g. Student Name" />
       <label>WhatsApp Number</label><input type="tel" inputMode="tel" autoComplete="tel" value={f.phone} onChange={set('phone')} placeholder="10-digit mobile number" />
@@ -1316,7 +1356,18 @@ function PersonForm({ kind, save, close, categories = DEFAULT_CATEGORIES, preset
       {kind === 'client' && <><label>Billing Type *</label><select value={f.billingType} onChange={set('billingType')} required><option>One-Time</option><option>Monthly</option></select></>}
       <label>{kind === 'student' ? 'Course Name' : 'Service'}</label><input value={f.course} onChange={set('course')} placeholder={kind === 'student' ? 'e.g. Full Stack (MERN Stack)' : 'e.g. Website Design'} />
       {<><label>Status</label><select value={f.status} onChange={set('status')}><option>Active</option><option>Completed</option></select></>}
-      {kind === 'student' && <><label>Duration (months)</label><input type="number" inputMode="numeric" min="1" max="60" step="1" value={f.durationMonths} onChange={set('durationMonths')} placeholder="e.g. 6" /></>}
+      {kind === 'student' && <><label>Course Duration (months)</label><input type="number" inputMode="numeric" min="1" max="60" step="1" value={f.durationMonths} onChange={set('durationMonths')} placeholder="e.g. 6" /></>}
+      {kind === 'student' && (
+        <>
+          <div className="grid2">
+            <div><label>Total Fees (Rs.)</label><input type="number" inputMode="numeric" min="1" step="1" value={f.totalFees} onChange={set('totalFees')} placeholder="e.g. 15000" /></div>
+            <div><label>Number of Instalments</label><input type="number" inputMode="numeric" min="1" max="60" step="1" value={f.instalmentCount} onChange={set('instalmentCount')} placeholder="e.g. 2, 3, 5 or 6" /></div>
+          </div>
+          {feeSplit.length > 0
+            ? <p className="sub" style={{ marginTop: 6 }}>{feeCount} instalment{feeCount === 1 ? '' : 's'}: {feeSplit.map((a, i) => `${inr(a)} (${fmtDate(addMonthsISO(f.startDate || todayISO(), i))})`).join(' · ')} — admission date se monthly.{editing ? ' Total ya instalments badalne par schedule dobara banegi, payments safe rahenge.' : ' Save karte hi schedule ban jayegi.'}</p>
+            : <p className="sub" style={{ marginTop: 6 }}>Har student ke instalments alag ho sakte hain — kisi ke 2, kisi ke 3, 5 ya 6. Total Fees + Number of Instalments bharo, schedule admission date se monthly ban jayegi.</p>}
+        </>
+      )}
       <><label>{kind === 'student' ? 'Batch' : 'Group / Batch'}</label><input value={f.batch} onChange={set('batch')} placeholder={kind === 'student' ? 'Morning / Evening' : 'e.g. Monthly Clients'} /></>
       {kind === 'student' && <><label>Student ID (for Student Portal login)</label><input value={f.studentId} onChange={set('studentId')} placeholder="e.g. WD004" /></>}
       <label>{kind === 'student' ? 'Admission Date' : 'Start Date'}</label><input type="date" value={f.startDate} onChange={set('startDate')} />
@@ -1426,7 +1477,7 @@ function EditInvoiceForm({ inv, personName, save, close }) {
 // nayi schedule par adjust ho jayenge.
 function CorrectTotalFeesForm({ p, st, save, close }) {
   const [total, setTotal] = useState(st.total || '');
-  const [months, setMonths] = useState(durationMonths(p) || st.invs.length || 6);
+  const [months, setMonths] = useState(p.instalmentCount || st.invs.length || durationMonths(p) || 6);
   const t = Math.round(Number(total) || 0);
   const m = Math.min(60, Math.max(1, Math.round(Number(months) || 1)));
   const amounts = t > 0 ? splitInstalments(t, m) : [];
@@ -1435,10 +1486,10 @@ function CorrectTotalFeesForm({ p, st, save, close }) {
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (!(t > 0)) { window.alert('Please enter the correct total fees.'); return; } save(t, m); }}>
       <h3>Correct Total Fees</h3>
-      <p style={{ color: '#64748b', marginTop: 6 }}>{p.name} · Abhi total {inr(st.total)} ({st.invs.length} invoice) · Paid {inr(st.paid)} · Remaining {inr(st.remaining)}</p>
+      <p style={{ color: '#64748b', marginTop: 6 }}>{p.name} · Abhi total {inr(st.total)} · {instalmentLabel(st)} · Paid {inr(st.paid)} · Remaining {inr(st.remaining)}</p>
       <div className="grid2">
         <div><label>Correct Total Fees (Rs.) *</label><input required type="number" inputMode="numeric" min="1" value={total} onChange={(e) => setTotal(e.target.value)} placeholder="e.g. 9000" /></div>
-        <div><label>Months (instalments) *</label><input required type="number" inputMode="numeric" min="1" max="60" value={months} onChange={(e) => setMonths(e.target.value)} /></div>
+        <div><label>Number of Instalments *</label><input required type="number" inputMode="numeric" min="1" max="60" value={months} onChange={(e) => setMonths(e.target.value)} /></div>
       </div>
       {t > 0 && (
         <div className="note" style={{ marginTop: 12 }}>
@@ -1494,13 +1545,73 @@ function Document({ doc, data, person, paidOf, statusOf, bill, back }) {
   const p = person(inv.personId);
   const paid = paidOf(inv.id);
   const bal = Math.max(0, inv.amount - paid);
+  const [pdfBusy, setPdfBusy] = useState('');
+  const [pdfMsg, setPdfMsg] = useState('');
+  const docTitle = isReceipt ? 'RECEIPT' : 'INVOICE';
+  const docNumber = isReceipt ? doc.pay.receipt : inv.number;
+  const fileName = `${isReceipt ? 'Receipt' : 'Invoice'}-${docNumber}-${(p.name || 'WebXArtist').replace(/[^a-zA-Z0-9]+/g, '-')}.pdf`;
+  const pdfRows = () => {
+    const rows = [
+      { label: p.kind === 'client' ? 'Client' : 'Student', value: p.name, bold: true },
+    ];
+    if (p.address) rows.push({ label: 'Address', value: p.address });
+    if (p.course) rows.push({ label: p.kind === 'client' ? 'Service' : 'Course', value: `${p.course}${p.batch ? ' · ' + p.batch + ' batch' : ''}${p.kind !== 'client' && durationLabel(p) ? ' · ' + durationLabel(p) : ''}` });
+    rows.push({ label: 'Category / Status', value: `${p.kind === 'client' ? inferClientCategory(p) + ' · ' + billingType(p) : inferCategory(p)} · ${studentStatus(p)}` });
+    rows.push({ label: 'Details', value: inv.title });
+    rows.push({ label: 'Invoice No.', value: inv.number });
+    rows.push({ label: 'Due Date', value: fmtDate(inv.due) });
+    rows.push({ label: 'Total Amount', value: inr(inv.amount) });
+    if (isReceipt) rows.push({ label: 'Amount Received', value: `${inr(doc.pay.amount)} on ${fmtDate(doc.pay.date)} (${doc.pay.method})`, bold: true });
+    rows.push({ label: 'Paid So Far', value: inr(paid) });
+    rows.push({ label: 'Balance Payable', value: inr(bal), bold: true });
+    if (!isReceipt && bill && bill.previousAmount > 0) {
+      rows.push({ label: 'Previous Pending', value: `${inr(bill.previousAmount)} (${bill.previousMonths} ${bill.previousMonths === 1 ? 'month' : 'months'})` });
+      rows.push({ label: 'Current Month', value: inr(bill.currentAmount) });
+    }
+    if (!isReceipt && bill && bill.totalPayable > 0) rows.push({ label: 'Total Payable Now', value: inr(bill.totalPayable), bold: true });
+    if (!isReceipt) rows.push({ label: 'Status', value: statusOf(inv) === 'current' ? 'current month' : statusOf(inv) === 'overdue' ? 'previous pending' : statusOf(inv) });
+    if (data.settings.upiId && bal > 0) rows.push({ label: 'Pay via UPI', value: data.settings.upiId });
+    return rows;
+  };
+  const makePdf = async () => {
+    const { buildDocumentPdf } = await import('../lib/pdf');
+    return buildDocumentPdf({ business: BUSINESS, title: docTitle, number: docNumber, rows: pdfRows(), terms: data.settings.terms, fileName });
+  };
+  const onDownloadPdf = async () => {
+    setPdfBusy('download'); setPdfMsg('');
+    try {
+      const { downloadPdf } = await import('../lib/pdf');
+      const { blob } = await makePdf();
+      downloadPdf(blob, fileName);
+      setPdfMsg('PDF save ho gaya ✓ Files/Downloads mein dekho.');
+    } catch (e) { setPdfMsg('PDF nahi bana, Print wala option try karo.'); }
+    setPdfBusy('');
+  };
+  const onSharePdf = async () => {
+    setPdfBusy('share'); setPdfMsg('');
+    try {
+      const { sharePdf } = await import('../lib/pdf');
+      const { blob } = await makePdf();
+      const text = `${docTitle} ${docNumber} - ${p.name}, ${BUSINESS.name}. ${isReceipt ? 'Amount received: ' + inr(doc.pay.amount) : 'Total payable: ' + inr(bill && bill.totalPayable > 0 ? bill.totalPayable : bal)}`;
+      const result = await sharePdf(blob, fileName, `${docTitle} ${docNumber}`, text);
+      setPdfMsg(result === 'shared' ? 'Share ho gaya ✓' : result === 'cancelled' ? '' : 'Share option is phone par nahi hai, PDF download kar diya hai — wahan se bhej do.');
+    } catch (e) { setPdfMsg('Share nahi hua, Download PDF try karo.'); }
+    setPdfBusy('');
+  };
+  const waNum = (p.phone || '').replace(/\D/g, '');
+  const waText = `Hello ${p.name},\nThis is ${BUSINESS.name}.\n${isReceipt ? `Receipt ${docNumber}: ${inr(doc.pay.amount)} received on ${fmtDate(doc.pay.date)}. Balance payable: ${inr(bal)}.` : `Invoice ${inv.number}: ${inv.title}. Total payable now: ${inr(bill && bill.totalPayable > 0 ? bill.totalPayable : bal)}. Due date: ${fmtDate(inv.due)}.`}\nPDF main alag se bhej raha hoon. Thank you!`;
+  const waLink = `https://wa.me/${waNum ? (waNum.length === 10 ? '91' + waNum : waNum) : ''}?text=${encodeURIComponent(waText)}`;
   return (
     <>
-      <div className="row no-print" style={{ marginBottom: 16 }}>
+      <div className="row no-print" style={{ marginBottom: 16, flexWrap: 'wrap' }}>
         <button className="btn ghost" onClick={back}>← Back</button>
-        <button className="btn navy" onClick={() => window.print()}>Print / Save PDF</button>
+        <button className="btn navy" disabled={!!pdfBusy} onClick={onDownloadPdf}>{pdfBusy === 'download' ? 'PDF ban raha hai…' : '⬇ Download PDF'}</button>
+        <button className="btn" disabled={!!pdfBusy} onClick={onSharePdf}>{pdfBusy === 'share' ? 'Share khul raha hai…' : 'Share PDF'}</button>
+        <a className="btn" href={waLink} target="_blank" rel="noreferrer">Share on WhatsApp</a>
+        <button className="btn ghost" onClick={() => window.print()}>Print</button>
         {data.settings.upiId && bal > 0 && <CopyUpiButton upiId={data.settings.upiId} amount={bill && bill.totalPayable > 0 ? bill.totalPayable : bal} />}
       </div>
+      {pdfMsg && <p className="note no-print" style={{ marginBottom: 16 }}>{pdfMsg}</p>}
       <div className="doc">
         <div className="doc-head">
           <div className="doc-brand"><img src="/logo.jpg" alt="WebXArtist logo" />

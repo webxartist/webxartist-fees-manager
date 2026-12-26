@@ -398,7 +398,7 @@ h2{font-size:clamp(24px,4.5vw,30px);font-weight:700;letter-spacing:-.02em;color:
 .btn.ghost.red{color:var(--ios-red)}
 input,select,textarea{border:none;background:rgba(120,120,128,.1);border-radius:12px}
 input:focus,select:focus,textarea:focus{background:#fff;outline:2px solid var(--ios-blue)}
-.pill.due-today{background:#fff3d6;color:var(--ios-orange)}
+.pill.current{background:#fff3d6;color:var(--ios-orange)}
 .pill.overdue{background:#ffe5e3;color:#c81e1e}
 .pill.paid{background:#e2f5e6;color:var(--ios-green)}
 .pill.unpaid{background:rgba(120,120,128,.14);color:var(--ios-secondary)}

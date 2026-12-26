@@ -158,7 +158,7 @@ export default function Home() {
   const allocByInvoice = allocatePayments(data.invoices, data.payments);
   const paidOf = (invId) => allocByInvoice[invId] || 0;
   const balanceOfInv = (inv) => balanceOfAlloc(inv, allocByInvoice);
-  // Overdue ONLY if due date < today IST and balance > 0 (see lib/billing).
+  // Monthly basis: overdue = due in a previous month + balance > 0 (lib/billing).
   const statusOf = (inv) => invoiceStatus(inv, balanceOfInv(inv), todayISO());
   const billOf = (pid) => currentBill(
     data.invoices.filter((i) => i.personId === pid)
@@ -184,7 +184,7 @@ export default function Home() {
       const bal = balanceOfInv(inv);
       if (bal > 0) {
         if (person(inv.personId).kind === 'client') agencyDue += bal; else instDue += bal;
-        if (isValidISODate(inv.due) && inv.due < todayISO()) overduePeople.add(inv.personId);
+        if (isValidISODate(inv.due) && inv.due.slice(0,7) < month) overduePeople.add(inv.personId);
       }
     });
     let instCollected = 0, agencyCollected = 0;
@@ -217,7 +217,7 @@ export default function Home() {
       const unpaid = data.invoices.filter((inv) => inv.personId === personId && balanceOfInv(inv) > 0)
         .sort((a, b) => String(isValidISODate(a.due) ? a.due : '9999-12-31').localeCompare(String(isValidISODate(b.due) ? b.due : '9999-12-31')) || a.id - b.id);
       const bill = billOf(personId);
-      const dueNow = bill.status === 'overdue' || bill.status === 'due-today';
+      const dueNow = bill.status === 'overdue' || bill.status === 'current';
       return {
         personId, bill, oldest: unpaid[0],
         pendingMonths: dueNow ? bill.payableMonths : 0,
@@ -245,7 +245,7 @@ export default function Home() {
     // counted from the next due date to course end.
     let months = 1;
     if (unpaid.length > 1) {
-      months = unpaid.length;
+      months = bill.remainingMonths || unpaid.length;
     } else if (p.startDate && next.due) {
       const start = new Date(p.startDate + 'T00:00:00');
       const end = new Date(start);
@@ -277,8 +277,8 @@ export default function Home() {
       lines.push(`Previous Pending: ${inr(bill.previousAmount)} (${bill.previousMonths} ${bill.previousMonths === 1 ? 'month' : 'months'})`);
       lines.push(`Current Month: ${inr(bill.currentAmount)}`);
       lines.push(`Total Payable Now: ${inr(bill.totalPayable)}`);
-    } else if (bill.status === 'overdue' || bill.status === 'due-today') {
-      lines.push(`${bill.status === 'due-today' ? 'Due Today' : 'Payment Pending'}: ${inr(bill.totalPayable)}`);
+    } else if (bill.status === 'overdue' || bill.status === 'current') {
+      lines.push(`${bill.status === 'current' ? 'Current Month' : 'Payment Pending'}: ${inr(bill.totalPayable)}`);
     } else {
       lines.push(`Due Amount: ${inr(bill.currentAmount || balanceOfInv(next))}`);
     }
@@ -292,7 +292,7 @@ export default function Home() {
       lines.push(`Pay via UPI: ${data.settings.upiId}`);
       lines.push(`UPI Payment Link: ${upiPayLink(data.settings.upiId, bill.totalPayable > 0 ? bill.totalPayable : balanceOfInv(next))}`);
     }
-    lines.push(bill.status === 'overdue' ? 'Please clear the pending payment at the earliest. Thank you!' : 'Please pay by the due date. Thank you!');
+    lines.push(bill.status === 'overdue' ? 'Please clear the pending payment at the earliest. Thank you!' : 'Please pay this month. Thank you!');
     const msg = lines.join('\n');
     const num = (p.phone || '').replace(/\D/g, '');
     return `https://wa.me/${num ? (num.length === 10 ? '91' + num : num) : ''}?text=${encodeURIComponent(msg)}`;
@@ -990,11 +990,11 @@ function CollectNowTable({ list, person, waLink, onPay, empty, onProfile }) {
               <td data-label="Current Bill">{bill.previousAmount > 0
                 ? <span><b>{inr(bill.totalPayable)} payable now</b><span className="sub" style={{ display: 'block' }}>Previous pending {inr(bill.previousAmount)} ({bill.previousMonths} {unit}{bill.previousMonths === 1 ? '' : 's'}) + Current {unit} {inr(bill.currentAmount)} = {inr(bill.totalPayable)}</span></span>
                 : isPending
-                ? <span><b>{inr(bill.totalPayable)} payable now</b><span className="sub" style={{ display: 'block' }}>{bill.status === 'due-today' ? 'Due today' : 'Current ' + unit + ' pending'}</span></span>
+                ? <span><b>{inr(bill.totalPayable)} payable now</b><span className="sub" style={{ display: 'block' }}>{bill.status === 'current' ? 'Current month' : 'Current ' + unit + ' pending'}</span></span>
                 : <span><b>{inr(row.nextAmount)}</b><span className="sub" style={{ display: 'block' }}>next {unit} due</span></span>}</td>
               <td data-label="Total Outstanding"><span><b>{inr(row.totalOutstanding)}</b><span className="sub" style={{ display: 'block' }}>{row.remainingMonths} {unit}{row.remainingMonths === 1 ? '' : 's'} remaining</span></span></td>
               <td data-label="Due Date">{fmtDate(bill.currentDue || row.oldest.due)}</td>
-              <td data-label="Status"><span className={'pill ' + (bill.status === 'overdue' ? 'overdue' : bill.status === 'due-today' ? 'due-today' : 'unpaid')}>{bill.status === 'due-today' ? 'due today' : bill.status === 'overdue' ? 'overdue' : 'upcoming'}</span></td>
+              <td data-label="Status"><span className={'pill ' + (bill.status === 'overdue' ? 'overdue' : bill.status === 'current' ? 'current' : 'unpaid')}>{bill.status === 'current' ? 'current month' : bill.status === 'overdue' ? 'previous pending' : 'upcoming'}</span></td>
               <td data-label="Actions" className="cell-actions"><div className="actions">
                 {onProfile && <button className="btn small ghost" onClick={() => onProfile(p.id)}>Profile</button>}
                 <button className="btn small" onClick={() => onPay(row.oldest)}>Collect</button>
@@ -1026,7 +1026,7 @@ function InvoiceTable({ list, person, paidOf, statusOf, waLink, onPay, onDoc, em
               <td data-label="Name"><span>{onProfile ? <button type="button" className="name-link" onClick={() => onProfile(p.id)}>{p.name}</button> : p.name}<span className="sub" style={{ display: 'block' }}>{p.kind === 'client' ? 'Agency Client' : 'Institute Student'}</span></span></td>
               <td data-label="Due Date">{fmtDate(inv.due)}</td>
               <td data-label="Balance"><span><b>{inr(bal)}</b><span className="sub" style={{ display: 'block' }}>of {inr(inv.amount)}</span></span></td>
-              <td data-label="Status"><span className={'pill ' + st}>{st === 'due-today' ? 'due today' : st}</span></td>
+              <td data-label="Status"><span className={'pill ' + st}>{st === 'current' ? 'current month' : st === 'overdue' ? 'previous pending' : st}</span></td>
               <td data-label="Actions" className="cell-actions"><div className="actions">
                 <button className="btn small ghost" onClick={() => onDoc(inv)}>Invoice</button>
                 {bal > 0 && <button className="btn small" onClick={() => onPay(inv)}>Collect</button>}
@@ -1181,7 +1181,7 @@ function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay
         <div className="card"><div className="k">Total {isStudent ? 'Fees' : 'Billed'}</div><div className="v">{inr(st.total)}</div><div className="s">{st.invs.length} invoice(s)</div></div>
         <div className="card"><div className="k">Paid</div><div className="v green">{inr(st.paid)}</div><div className="s">{st.pct}% of total</div></div>
         <div className="card"><div className="k">Remaining</div><div className={'v ' + (st.remaining > 0 ? 'red' : 'green')}>{inr(st.remaining)}</div><div className="s">{st.remaining > 0 ? 'Balance to collect' : st.credit > 0 ? 'Advance / credit ' + inr(st.credit) : 'Fully paid ✓'}</div></div>
-        <div className="card"><div className="k">Current Bill</div><div className="v" style={{ fontSize: 'clamp(19px,4vw,24px)' }}>{st.bill && st.bill.totalPayable > 0 ? inr(st.bill.totalPayable) : '—'}</div><div className="s">{st.bill && st.bill.previousAmount > 0 ? `Previous pending ${inr(st.bill.previousAmount)} + Current month ${inr(st.bill.currentAmount)} = ${inr(st.bill.totalPayable)} payable` : st.bill && st.bill.currentDue ? (st.bill.status === 'due-today' ? 'Due today · ' : st.bill.status === 'overdue' ? 'Overdue · ' : 'Due ') + fmtDate(st.bill.currentDue) : 'Nothing due'}</div></div>
+        <div className="card"><div className="k">Current Bill</div><div className="v" style={{ fontSize: 'clamp(19px,4vw,24px)' }}>{st.bill && st.bill.totalPayable > 0 ? inr(st.bill.totalPayable) : '—'}</div><div className="s">{st.bill && st.bill.previousAmount > 0 ? `Previous pending ${inr(st.bill.previousAmount)} + Current month ${inr(st.bill.currentAmount)} = ${inr(st.bill.totalPayable)} payable` : st.bill && st.bill.currentDue ? (st.bill.status === 'current' ? 'Current month · ' : st.bill.status === 'overdue' ? 'Overdue · ' : 'Due ') + fmtDate(st.bill.currentDue) : 'Nothing due'}</div></div>
       </div>
       <div className="progress-wrap">
         <div className="row between"><b>Payment progress</b><span>{st.pct}% paid</span></div>
@@ -1200,7 +1200,7 @@ function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay
                 <td data-label="Amount">{inr(inv.amount)}</td>
                 <td data-label="Paid"><b className="green">{inr(paid)}</b></td>
                 <td data-label="Balance"><b className={bal > 0 ? 'red' : 'green'}>{inr(bal)}</b></td>
-                <td data-label="Status"><span className={'pill ' + status}>{status === 'due-today' ? 'due today' : status}</span></td>
+                <td data-label="Status"><span className={'pill ' + status}>{status === 'current' ? 'current month' : status === 'overdue' ? 'previous pending' : status}</span></td>
                 <td data-label="Actions" className="cell-actions"><div className="actions">
                   <button className="btn small ghost" onClick={() => onDoc(inv)}>Invoice</button>
                   {bal > 0 && <button className="btn small" onClick={() => onPay(inv)}>Collect</button>}
@@ -1436,7 +1436,7 @@ function Document({ doc, data, person, paidOf, statusOf, bill, back }) {
             {!isReceipt && bill && bill.previousAmount > 0 && <tr><td><b>Previous Pending</b></td><td>{inr(bill.previousAmount)} ({bill.previousMonths} {bill.previousMonths === 1 ? 'month' : 'months'})</td></tr>}
             {!isReceipt && bill && bill.previousAmount > 0 && <tr><td><b>Current Month</b></td><td>{inr(bill.currentAmount)}</td></tr>}
             {!isReceipt && bill && bill.totalPayable > 0 && <tr><td><b>Total Payable Now</b></td><td><b>{inr(bill.totalPayable)}</b>{bill.previousAmount > 0 ? ` (Previous ${inr(bill.previousAmount)} + Current ${inr(bill.currentAmount)})` : ''}</td></tr>}
-            {!isReceipt && <tr><td><b>Status</b></td><td><span className={'pill ' + statusOf(inv)}>{statusOf(inv) === 'due-today' ? 'due today' : statusOf(inv)}</span></td></tr>}
+            {!isReceipt && <tr><td><b>Status</b></td><td><span className={'pill ' + statusOf(inv)}>{statusOf(inv) === 'current' ? 'current month' : statusOf(inv) === 'overdue' ? 'previous pending' : statusOf(inv)}</span></td></tr>}
             {data.settings.upiId && bal > 0 && <tr><td><b>Pay via UPI</b></td><td>{data.settings.upiId}<br /><a href={upiPayLink(data.settings.upiId, bill && bill.totalPayable > 0 ? bill.totalPayable : bal)} style={{ color: '#0b3d91', fontWeight: 700, textDecoration: 'underline' }}>Tap to pay {inr(bill && bill.totalPayable > 0 ? bill.totalPayable : bal)} via UPI</a></td></tr>}
           </tbody></table>
           <p style={{ marginTop: 18, color: '#64748b' }}>{data.settings.terms}</p>
@@ -1610,7 +1610,7 @@ function TodaySummary({ isAgency, collectNow, data, onOpen }) {
     <div className="card" style={{ marginTop: 18, borderLeft: '6px solid #f5a400' }}>
       <div className="k" style={{ fontSize: 13, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '.04em' }}>Today</div>
       <div className="row" style={{ marginTop: 8, gap: 18 }}>
-        <span><b style={{ color: duePeople.length ? '#c62828' : '#0a7d42' }}>{duePeople.length}</b> {isAgency ? 'client(s)' : 'student(s)'} payment due/overdue · <b>{inr(dueAmount)}</b></span>
+        <span><b style={{ color: duePeople.length ? '#c62828' : '#0a7d42' }}>{duePeople.length}</b> {isAgency ? 'client(s)' : 'student(s)'} payment pending this month · <b>{inr(dueAmount)}</b></span>
         {!isAgency && <button type="button" className="name-link" onClick={() => onOpen('enquiries')}>
           <b style={{ color: followUps.length ? '#c62828' : '#0a7d42' }}>{followUps.length}</b> enquiry follow-up(s) due today/overdue
         </button>}

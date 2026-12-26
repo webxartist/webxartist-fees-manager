@@ -140,7 +140,7 @@ export async function POST(req) {
       currentBill: bill.totalPayable > 0 ? {
         previousPending: bill.previousAmount, previousMonths: bill.previousMonths,
         currentAmount: bill.currentAmount, totalPayable: bill.totalPayable,
-        dueDate: bill.currentDue, status: bill.status,
+        dueDate: bill.currentDue, status: bill.status, payableMonths: bill.payableMonths,
       } : null,
       attendancePercent: marked ? Math.round((present / marked) * 100) : null,
       attendanceMarkedDays: marked,

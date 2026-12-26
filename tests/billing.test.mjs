@@ -22,14 +22,27 @@ eq([bill.previousAmount,bill.previousMonths,bill.currentAmount,bill.totalPayable
    [4000,2,2000,6000,8000,'overdue']);                        // Oct+Nov previous, Dec current
 eq(bill.currentDue,'2026-12-19');
 
-// due today is NOT overdue; merged previous + current
+// MONTHLY basis: due date passed WITHIN current month = current, NOT overdue
 const dueToday=[inv(1,'2026-11-26',1000),inv(2,'2026-12-26',1000),inv(3,'2027-01-26',1000)];
 alloc=allocatePayments(dueToday,[]);
-eq(invoiceStatus(dueToday[1],1000,'2026-12-26'),'due-today');
-bill=currentBill(unpaid(dueToday,alloc),'2026-12-26');
+eq(invoiceStatus(dueToday[1],1000,'2026-12-27'),'current');   // 26 Dec due, 27 Dec today: still current month
+eq(invoiceStatus(dueToday[1],1000,'2026-12-01'),'current');   // whole month is current
+eq(invoiceStatus(dueToday[1],1000,'2027-01-01'),'overdue');   // month changed -> previous pending
+bill=currentBill(unpaid(dueToday,alloc),'2026-12-27');
 eq([bill.previousAmount,bill.currentAmount,bill.totalPayable,bill.overdueMonths,bill.status],[1000,1000,2000,1,'overdue']);
-const onlyToday=currentBill(unpaid([dueToday[1]],{}),'2026-12-26');
-eq([onlyToday.status,onlyToday.overdueMonths,onlyToday.totalPayable],['due-today',0,1000]);
+const onlyToday=currentBill(unpaid([dueToday[1]],{}),'2026-12-27');
+eq([onlyToday.status,onlyToday.overdueMonths,onlyToday.totalPayable],['current',0,1000]);
+// month rollover: Dec current becomes previous pending in Jan, Jan becomes current
+bill=currentBill(unpaid(dueToday,alloc),'2027-01-15');
+eq([bill.previousAmount,bill.previousMonths,bill.currentAmount,bill.totalPayable,bill.status],[2000,2,1000,3000,'overdue']);
+// Sagar live case 27 Dec: Sep 83 + Oct 1583 + Nov 1583 previous, Dec 1583 current
+const sagarLive=[inv(1,'2026-09-19',1583),inv(2,'2026-10-19',1583),inv(3,'2026-11-19',1583),inv(4,'2026-12-19',1583),inv(5,'2027-01-19',1583),inv(6,'2027-02-19',1585)];
+alloc=allocatePayments(sagarLive,[{invoiceId:1,amount:1500}]);
+bill=currentBill(unpaid(sagarLive,alloc),'2026-12-27');
+eq([bill.previousAmount,bill.previousMonths,bill.currentAmount,bill.totalPayable,bill.totalOutstanding],
+   [3249,3,1583,4832,8000]);
+eq(invoiceStatus(sagarLive[3],1583,'2026-12-27'),'current');
+eq(invoiceStatus(sagarLive[2],1583,'2026-12-27'),'overdue');
 
 // upcoming only
 bill=currentBill(unpaid([inv(1,'2027-01-10',500)],{}),'2026-12-26');
@@ -59,10 +72,10 @@ eq(currentBill([{id:1,due:'2026-01-01',amount:500,balance:0}],'2026-12-26').tota
 
 // same due-date group = one current month
 bill=currentBill(unpaid([inv(1,'2026-11-01',700),inv(2,'2026-12-01',300),inv(3,'2026-12-01',400)],{}),'2026-12-26');
-eq([bill.previousAmount,bill.currentAmount,bill.currentMonths,bill.totalPayable],[700,700,2,1400]);
+eq([bill.previousAmount,bill.currentAmount,bill.currentMonths,bill.totalPayable],[700,700,1,1400]); // same month = 1 month
 
-// Ahsaaz-type old dates: all past due -> previous = first two, current = last
+// Ahsaaz-type old dates: all previous months, no current month instalment
 bill=currentBill(unpaid([inv(1,'2026-01-10',500),inv(2,'2026-02-10',500),inv(3,'2026-03-10',500)],{}),'2026-12-26');
-eq([bill.previousAmount,bill.currentAmount,bill.totalPayable,bill.overdueMonths],[1000,500,1500,3]);
+eq([bill.previousAmount,bill.currentAmount,bill.totalPayable,bill.overdueMonths,bill.status],[1500,0,1500,3,'overdue']);
 
 console.log(`billing tests: ${n} passed`);

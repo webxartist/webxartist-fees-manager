@@ -94,8 +94,8 @@ export default function StudentPortalPage() {
                   <div className="card"><div className="k">Current Bill</div>
                     <div className="v" style={{ color: '#c62828' }}>{inr(student.currentBill.totalPayable)}</div>
                     <div className="s">{student.currentBill.previousPending > 0
-                      ? `Previous pending ${inr(student.currentBill.previousPending)} + Current month ${inr(student.currentBill.currentAmount)} = ${inr(student.currentBill.totalPayable)} payable`
-                      : (student.currentBill.status === 'due-today' ? 'Due today · ' : student.currentBill.status === 'overdue' ? 'Overdue · ' : 'Due ') + fmtDate(student.currentBill.dueDate)}</div></div>
+                      ? `Previous pending ${inr(student.currentBill.previousPending)} (${student.currentBill.previousMonths} ${student.currentBill.previousMonths === 1 ? 'month' : 'months'}) + Current month ${inr(student.currentBill.currentAmount)} = ${inr(student.currentBill.totalPayable)} payable`
+                      : (student.currentBill.status === 'current' ? 'Current month · ' : student.currentBill.status === 'overdue' ? 'Overdue · ' : 'Due ') + fmtDate(student.currentBill.dueDate)}</div></div>
                 )}
                 <div className="card"><div className="k">Next Due</div>
                   <div className="v" style={{ fontSize: 'clamp(19px,4vw,24px)' }}>{student.nextDue ? fmtDate(student.nextDue.date) : '—'}</div>

@@ -17,7 +17,7 @@ t('empty ledger uses defaults',()=>assert.equal(coursesOf({}).length,5));
 t('edited course overrides default by id',()=>{
   const edited={...DEFAULT_COURSES[0],duration:'4 months',topics:['New topic']};
   const out=coursesOf({courses:[edited]});
-  assert.equal(out[0].duration,'4 months'); assert.deepEqual(out[0].topics,['New topic']);
+  assert.equal(out[0].duration,'4 months'); assert.ok(out[0].topics.includes('New topic'));
   assert.equal(out.length,5);
 });
 t('custom course added, blank ignored',()=>{
@@ -42,5 +42,13 @@ t('fees + theme survive edit override, blank fees stays blank',()=>{
   const out=coursesOf({courses:[edited]});
   assert.equal(out[0].fees,'Rs. 25,000'); assert.equal(out[0].theme,'marketing');
   assert.equal(out[1].fees,'');
+});
+t('360 has Canva/Vibe Coding/website stack, no Shopify/WordPress even in stored copy',()=>{
+  const old={...DEFAULT_COURSES[0],topics:['WordPress and Shopify website basics'],tools:['WordPress','Shopify'],overview:'Learn WordPress'};
+  const c=coursesOf({courses:[old]})[0];
+  const all=JSON.stringify(c).toLowerCase();
+  assert.ok(!all.includes('shopify')&&!all.includes('wordpress'));
+  for(const k of ['Canva','Vibe Coding','HTML','CSS','JavaScript','React','Next.js']) assert.ok(c.tools.includes(k),k);
+  assert.ok(c.topics.some(x=>x.includes('Vibe Coding')));
 });
 console.log(`\n${n}/${n} course tests passed`);

@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SEED } from '../lib/seed';
 import { normalizeAadhar, isValidAadhar, formatAadhar, maskAadhar, hasAadhar, aadharBadge, missingAadharCount } from '../lib/aadhar';
+import { coursesOf, normalizeCourse } from '../lib/courses';
 import { allocatePayments, balanceOf as balanceOfAlloc, currentBill, invoiceStatus, isValidISODate, addMonthsISO, splitInstalments, regenerateSchedule, deleteInvoiceFromLedger, instalmentSummary, instalmentPlan } from '../lib/billing';
 
 const BUSINESS = {
@@ -113,7 +114,7 @@ export default function Home() {
       knownEnquiryIds.current = arr(d.enquiries).map((e) => e.id);
       setData({ ...d, people: arr(d.people), invoices: arr(d.invoices), payments: arr(d.payments),
         enquiries: arr(d.enquiries), expenses: arr(d.expenses), attendance: arr(d.attendance),
-        certificates: arr(d.certificates), projects: arr(d.projects), quotations: arr(d.quotations), reports: arr(d.reports),
+        certificates: arr(d.certificates), courses: arr(d.courses), projects: arr(d.projects), quotations: arr(d.quotations), reports: arr(d.reports),
         settings: { upiId: '', googleReviewLink: '', terms: '', ...(d.settings || {}) },
         counters: { person: 1, invoice: 1, payment: 1, invNo: 1, rctNo: 1, certNo: 1, qtNo: 1, ...(d.counters || {}) } });
       setMode(j.mode || 'sample'); setAuthed(true);
@@ -336,10 +337,10 @@ export default function Home() {
 
   const isAgency = section === 'agency';
   const sectionKind = isAgency ? 'client' : 'student';
-  const TAB_ICONS = { dashboard: '▦', students: '👥', clients: '💼', enquiries: '✉️', projects: '🗂️', quotations: '🧾', reports: '📊', expenses: '💸', attendance: '✅', certificates: '🎓', invoices: '📄', payments: '💳', settings: '⚙️' };
+  const TAB_ICONS = { dashboard: '▦', students: '👥', clients: '💼', enquiries: '✉️', projects: '🗂️', quotations: '🧾', reports: '📊', expenses: '💸', attendance: '✅', certificates: '🎓', courses: '📚', invoices: '📄', payments: '💳', settings: '⚙️' };
   const tabs = !section ? [] : isAgency
     ? [['dashboard', 'Dashboard'], ['clients', 'Clients'], ['projects', 'Projects'], ['quotations', 'Quotations'], ['reports', 'Reports'], ['expenses', 'Expenses'], ['invoices', 'Invoices'], ['payments', 'Payments'], ['settings', 'Settings']]
-    : [['dashboard', 'Dashboard'], ['students', 'Students'], ['enquiries', 'Enquiries'], ['expenses', 'Expenses'], ['attendance', 'Attendance'], ['certificates', 'Certificates'], ['invoices', 'Invoices'], ['payments', 'Payments'], ['settings', 'Settings']];
+    : [['dashboard', 'Dashboard'], ['students', 'Students'], ['enquiries', 'Enquiries'], ['courses', 'Courses'], ['expenses', 'Expenses'], ['attendance', 'Attendance'], ['certificates', 'Certificates'], ['invoices', 'Invoices'], ['payments', 'Payments'], ['settings', 'Settings']];
   // iOS bottom tab bar (mobile): Dashboard, Students/Clients,
   // Enquiries/Projects, More. Everything else lives in the More sheet;
   // desktop sidebar shows all tabs.
@@ -568,6 +569,8 @@ export default function Home() {
                 batch: e.batch || '', address: e.address || '', aadharNumber: e.aadharNumber || '',
               },
             })} />
+        ) : tab === 'courses' ? (
+          <Courses data={data} setData={setData} askConfirm={askConfirm} />
         ) : tab === 'projects' ? (
           <Projects data={data} setData={setData} askConfirm={askConfirm} />
         ) : tab === 'quotations' ? (
@@ -1682,6 +1685,137 @@ function Document({ doc, data, person, paidOf, statusOf, bill, back }) {
 }
 
 // ---------- Certificate Generator (Institute) ----------
+// Course catalogue (institute). Same structure will be reused for agency
+// Services later (kind: 'service'). Admin edits save to data.courses and
+// override the seeded defaults; admission form reads /api/courses.
+function CourseDetail({ course }) {
+  const block = (title, items) => items && items.length ? (
+    <div style={{ marginTop: 14 }}>
+      <b>{title}</b>
+      <ul style={{ margin: '6px 0 0', paddingLeft: 20, color: '#334155', lineHeight: 1.6 }}>
+        {items.map((x, i) => <li key={i}>{x}</li>)}
+      </ul>
+    </div>
+  ) : null;
+  return (
+    <div>
+      {course.tagline && <p style={{ margin: '4px 0 0', fontWeight: 700, color: '#0b3d91' }}>{course.tagline}</p>}
+      {course.overview && <p style={{ color: '#334155', lineHeight: 1.6 }}>{course.overview}</p>}
+      <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+        {course.duration && <span className="pill">Duration: {course.duration}</span>}
+        {course.category && <span className="pill">{course.category}</span>}
+      </div>
+      {course.whoFor && <p style={{ color: '#475569' }}><b>Who can join:</b> {course.whoFor}</p>}
+      {block('What you will learn', course.topics)}
+      {course.tools && course.tools.length > 0 && (
+        <div style={{ marginTop: 14 }}><b>Tools you will use</b>
+          <div className="row" style={{ flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+            {course.tools.map((t) => <span key={t} className="pill">{t}</span>)}
+          </div>
+        </div>
+      )}
+      {block('After this course, you can', course.future)}
+      {course.roles && course.roles.length > 0 && (
+        <div style={{ marginTop: 14 }}><b>Career roles</b>
+          <div className="row" style={{ flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+            {course.roles.map((r) => <span key={r} className="pill">{r}</span>)}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Courses({ data, setData, askConfirm }) {
+  const courses = coursesOf(data);
+  const [openId, setOpenId] = useState(courses[0] ? courses[0].id : null);
+  const [editing, setEditing] = useState(null); // course object or 'new'
+  const [shared, setShared] = useState('');
+  const saveCourse = (course) => {
+    const clean = normalizeCourse(course);
+    setData((d) => {
+      const existing = coursesOf(d);
+      const next = existing.some((c) => c.id === clean.id)
+        ? existing.map((c) => (c.id === clean.id ? clean : c))
+        : [...existing, clean];
+      return { ...d, courses: next };
+    });
+    setEditing(null); setOpenId(clean.id);
+  };
+  const shareCourse = async (course) => {
+    const text = `WebXArtist Institute, Mumbra\n${course.title} (${course.duration})\n${course.tagline}\n\nWhat you will learn:\n${course.topics.map((t) => '- ' + t).join('\n')}\n\nAfter this course you can: ${course.future.join('; ')}.\n\nAdmission enquiry form: https://fees.webxartist.com/admission\nCall/WhatsApp: +91 81694 13149`;
+    window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+    setShared(course.id); setTimeout(() => setShared(''), 2500);
+  };
+  return (
+    <>
+      <div className="row between" style={{ flexWrap: 'wrap', gap: 10 }}>
+        <h2 style={{ margin: 0 }}>Courses</h2>
+        <button className="btn" onClick={() => setEditing({ id: 'course-' + Date.now(), kind: 'course', title: '', category: '', tagline: '', duration: '', overview: '', whoFor: '', topics: [], tools: [], future: [], roles: [] })}>+ Add Course</button>
+      </div>
+      <p className="sub">Har course ki poori detail — kya sikhaya jayega, duration, aur seekh kar future mein kya kar sakte hain. Admission par student ko ye detail dikhao ya WhatsApp par bhejo. Edit karne par admission form par bhi updated detail dikhegi.</p>
+      <div style={{ display: 'grid', gap: 14, marginTop: 14 }}>
+        {courses.map((course) => {
+          const students = (data.people || []).filter((p) => p.kind !== 'client' && inferCategory(p) === course.category).length;
+          const open = openId === course.id;
+          return (
+            <section key={course.id} className="card" style={{ padding: 'clamp(16px,3vw,24px)' }}>
+              <div className="row between" style={{ flexWrap: 'wrap', gap: 10, alignItems: 'flex-start' }}>
+                <div>
+                  <h3 style={{ margin: 0 }}>{course.title}</h3>
+                  <span className="sub">{course.duration}{students ? ` · ${students} student(s)` : ''}</span>
+                </div>
+                <div className="actions">
+                  <button className="btn small ghost" onClick={() => setOpenId(open ? null : course.id)}>{open ? 'Hide Details' : 'View Details'}</button>
+                  <button className="btn small ghost" onClick={() => shareCourse(course)}>{shared === course.id ? 'Opening WhatsApp…' : 'Share on WhatsApp'}</button>
+                  <button className="btn small" onClick={() => setEditing(course)}>✏️ Edit</button>
+                </div>
+              </div>
+              {open && <CourseDetail course={course} />}
+            </section>
+          );
+        })}
+      </div>
+      {editing && <CourseForm initial={editing} close={() => setEditing(null)} save={saveCourse} />}
+    </>
+  );
+}
+
+function CourseForm({ initial, close, save }) {
+  const [f, setF] = useState({
+    ...initial,
+    topics: (initial.topics || []).join('\n'), tools: (initial.tools || []).join('\n'),
+    future: (initial.future || []).join('\n'), roles: (initial.roles || []).join('\n'),
+  });
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const submit = (e) => {
+    e.preventDefault();
+    if (!f.title.trim()) { alert('Course title is required.'); return; }
+    save({ ...f, category: f.category.trim() || f.title.trim() });
+  };
+  return (
+    <div className="modal-bg" onClick={close}>
+      <form className="modal" onClick={(e) => e.stopPropagation()} onSubmit={submit} style={{ maxHeight: '92dvh', overflowY: 'auto' }}>
+        <h3>{initial.title ? 'Edit Course' : 'Add Course'}</h3>
+        <label>Course Title *<input value={f.title} onChange={set('title')} required placeholder="e.g. 360 Digital Marketing" /></label>
+        <label>Category (student category se match)<input value={f.category} onChange={set('category')} placeholder="e.g. 360 Digital Marketing" /></label>
+        <label>Tagline<input value={f.tagline} onChange={set('tagline')} placeholder="Become a Digital Marketer" /></label>
+        <label>Duration<input value={f.duration} onChange={set('duration')} placeholder="e.g. 6 months" /></label>
+        <label>Overview<textarea rows="3" value={f.overview} onChange={set('overview')} /></label>
+        <label>Who can join<textarea rows="2" value={f.whoFor} onChange={set('whoFor')} /></label>
+        <label>What you will learn (ek line = ek topic)<textarea rows="8" value={f.topics} onChange={set('topics')} /></label>
+        <label>Tools (ek line = ek tool)<textarea rows="4" value={f.tools} onChange={set('tools')} /></label>
+        <label>After this course, you can (ek line = ek point)<textarea rows="5" value={f.future} onChange={set('future')} /></label>
+        <label>Career roles (ek line = ek role)<textarea rows="4" value={f.roles} onChange={set('roles')} /></label>
+        <div className="row" style={{ marginTop: 16 }}>
+          <button type="submit" className="btn navy">Save Course</button>
+          <button type="button" className="btn ghost" onClick={close}>Cancel</button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 function Certificates({ data, setData, preset, clearPreset, onPrint, askConfirm }) {
   const students = data.people.filter((x) => x.kind !== 'client');
   const issued = [...(Array.isArray(data.certificates) ? data.certificates : [])].sort((a, b) => b.id - a.id);

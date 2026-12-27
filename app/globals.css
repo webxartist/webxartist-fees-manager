@@ -515,3 +515,5 @@ footer{background:transparent;border-top:none;color:var(--ios-secondary)}
   .app-shell .app-main{margin-left:0!important}
   body{background:#fff}
 }
+
+.pill{background:#e8effa;color:var(--navy)}

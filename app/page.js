@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { SEED } from '../lib/seed';
 import { normalizeAadhar, isValidAadhar, formatAadhar, maskAadhar, hasAadhar, aadharBadge, missingAadharCount } from '../lib/aadhar';
 import { coursesOf, normalizeCourse } from '../lib/courses';
-import { trackingProgress, toggleTopic, addCustomTopic } from '../lib/tracking';
+import { trackingProgress, toggleTopic, addCustomTopic, courseForStudent } from '../lib/tracking';
+import { normalizeCertificate, certificateBody, shortCourseDuration, qrMatrix } from '../lib/certificate';
 import CourseCard from './course-card';
 import { allocatePayments, balanceOf as balanceOfAlloc, currentBill, invoiceStatus, isValidISODate, addMonthsISO, splitInstalments, regenerateSchedule, deleteInvoiceFromLedger, instalmentSummary, instalmentPlan } from '../lib/billing';
 
@@ -1818,31 +1819,69 @@ function CourseForm({ initial, close, save }) {
 
 function Certificates({ data, setData, preset, clearPreset, onPrint, askConfirm }) {
   const students = data.people.filter((x) => x.kind !== 'client');
+  const courses = coursesOf(data);
   const issued = [...(Array.isArray(data.certificates) ? data.certificates : [])].sort((a, b) => b.id - a.id);
   const nextNo = (data.counters && data.counters.certNo) || (issued.length + 1);
-  const fromStudent = (p) => p ? {
-    studentId: p.id, name: p.name || '',
-    course: p.course || inferCategory(p),
-    duration: durationMonths(p) ? durationMonths(p) + (durationMonths(p) === 1 ? ' Month' : ' Months') : '',
-    date: todayISO(),
-  } : { studentId: '', name: '', course: '', duration: '', date: todayISO() };
+  const [pdfBusy, setPdfBusy] = useState('');
+  const [pdfMsg, setPdfMsg] = useState('');
+  const courseById = (id) => courses.find((c) => c.id === id) || courses[0];
+  const enrich = (cert) => {
+    const course = courses.find((c) => c.id === cert.courseId)
+      || courses.find((c) => c.title === cert.course || c.category === cert.course)
+      || courseForStudent({ course: cert.course, category: cert.course }, courses)
+      || courses[0];
+    return normalizeCertificate(cert, course);
+  };
+  const fromStudent = (p) => {
+    const course = (p && courseForStudent(p, courses)) || courses[0];
+    const today = todayISO();
+    return {
+      studentId: p ? p.id : '', name: p ? (p.name || '') : '',
+      courseId: course ? course.id : '', course: course ? course.title : '',
+      duration: p && durationMonths(p)
+        ? durationMonths(p) + (durationMonths(p) === 1 ? ' Month' : ' Months')
+        : shortCourseDuration(course),
+      periodStart: p && isValidISODate(p.startDate) ? p.startDate : today,
+      periodEnd: today, date: today,
+    };
+  };
   const [f, setF] = useState(() => fromStudent(preset));
   useEffect(() => { if (preset) { setF(fromStudent(preset)); clearPreset(); } }, [preset]);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const pickStudent = (e) => {
     const p = students.find((x) => x.id === Number(e.target.value));
-    setF(p ? fromStudent(p) : { ...fromStudent(null), date: f.date });
+    setF(p ? fromStudent(p) : { ...fromStudent(null), date: f.date, periodEnd: f.periodEnd });
+  };
+  const pickCourse = (e) => {
+    const course = courseById(e.target.value);
+    setF({ ...f, courseId: course.id, course: course.title, duration: shortCourseDuration(course) || f.duration });
+  };
+  const previewCourse = courseById(f.courseId);
+  const preview = normalizeCertificate({
+    number: 'WXA-CERT-' + String(nextNo).padStart(4, '0'),
+    studentId: f.studentId || null,
+    name: f.name.trim() || 'Student Name',
+    courseId: f.courseId, course: f.course.trim() || (previewCourse && previewCourse.title),
+    duration: f.duration.trim(), periodStart: f.periodStart,
+    periodEnd: f.periodEnd, date: f.date || todayISO(),
+  }, previewCourse);
+  const certPdf = async (cert, mode) => {
+    const full = enrich(cert);
+    setPdfBusy(full.number + mode); setPdfMsg('');
+    try {
+      const pdfLib = await import('../lib/pdf');
+      const { blob, fileName } = await pdfLib.buildCertificatePdf({ business: BUSINESS, cert: full, course: courseById(full.courseId) });
+      if (mode === 'share') {
+        const r = await pdfLib.sharePdf(blob, fileName, 'Certificate — ' + full.name, full.name + ' — ' + full.course + ' certificate, WebXArtist Institute. Student Portal: ' + full.verifyUrl);
+        setPdfMsg(r === 'shared' ? 'Certificate PDF share ho gaya ✓' : r === 'cancelled' ? '' : 'Share support nahi hai — certificate PDF download ho gaya, wahan se WhatsApp par bhej do.');
+      } else { pdfLib.downloadPdf(blob, fileName); setPdfMsg('Certificate PDF download ho gaya ✓'); }
+    } catch (e) { setPdfMsg('Certificate PDF nahi bana, dobara try karo.'); }
+    setPdfBusy('');
   };
   const generate = (e) => {
     e.preventDefault();
     if (!f.name.trim() || !f.course.trim()) return;
-    const cert = {
-      id: Date.now(),
-      number: 'WXA-CERT-' + String(nextNo).padStart(4, '0'),
-      studentId: f.studentId || null,
-      name: f.name.trim(), course: f.course.trim(),
-      duration: f.duration.trim(), date: f.date || todayISO(),
-    };
+    const cert = { ...preview, id: Date.now() };
     setData((d) => ({
       ...d,
       certificates: [...(Array.isArray(d.certificates) ? d.certificates : []), cert],
@@ -1850,21 +1889,16 @@ function Certificates({ data, setData, preset, clearPreset, onPrint, askConfirm 
     }));
     onPrint(cert);
   };
-  const preview = {
-    number: 'WXA-CERT-' + String(nextNo).padStart(4, '0'),
-    name: f.name.trim() || 'Student Name',
-    course: f.course.trim() || 'Course Name',
-    duration: f.duration.trim(), date: f.date || todayISO(),
-  };
   return (
     <>
       <div className="row between">
         <h2 style={{ margin: 0 }}>Certificate Generator</h2>
       </div>
       <p className="sub" style={{ marginTop: 8 }}>
-        Select a student or type details manually for a non-listed student. Generate creates the certificate,
-        saves it in the issued list below, and opens the print view for Print / Save PDF.
+        Student select karo — course, duration aur period admission date se auto aa jayega.
+        Certificate par course ke topics/tools course-wise aayenge. Sab fields edit kar sakte ho.
       </p>
+      {pdfMsg && <p className="sub" style={{ color: '#047857', fontWeight: 700 }}>{pdfMsg}</p>}
       <form className="card" style={{ marginTop: 16 }} onSubmit={generate}>
         <label>Select Student (or Manual Entry)</label>
         <select value={f.studentId} onChange={pickStudent}>
@@ -1872,13 +1906,21 @@ function Certificates({ data, setData, preset, clearPreset, onPrint, askConfirm 
           {students.map((p) => <option key={p.id} value={p.id}>{p.name}{p.course ? ' — ' + p.course : ''}</option>)}
         </select>
         <div className="grid2">
-          <div><label>Student Full Name *</label><input required value={f.name} onChange={set('name')} placeholder="e.g. Mohammad Ahmad" /></div>
-          <div><label>Course *</label><input required value={f.course} onChange={set('course')} placeholder="e.g. 360 Digital Marketing" /></div>
+          <div><label>Student Full Name *</label><input required value={f.name} onChange={set('name')} placeholder="Student ka poora naam" /></div>
+          <div><label>Course *</label>
+            <select required value={f.courseId} onChange={pickCourse}>
+              {courses.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+            </select>
+          </div>
           <div><label>Course Duration</label><input value={f.duration} onChange={set('duration')} placeholder="e.g. 6 Months" /></div>
           <div><label>Completion Date *</label><input type="date" required value={f.date} onChange={set('date')} /></div>
+          <div><label>Period From (Admission Date)</label><input type="date" value={f.periodStart} onChange={set('periodStart')} /></div>
+          <div><label>Period To</label><input type="date" value={f.periodEnd} onChange={set('periodEnd')} /></div>
         </div>
         <div className="form-actions">
           <button className="btn navy" type="submit">Generate Certificate ({preview.number})</button>
+          <button className="btn ghost" type="button" disabled={!!pdfBusy} onClick={() => certPdf(preview, 'download')}>Download PDF</button>
+          <button className="btn ghost" type="button" disabled={!!pdfBusy} onClick={() => certPdf(preview, 'share')}>Share PDF</button>
         </div>
       </form>
 
@@ -1897,7 +1939,9 @@ function Certificates({ data, setData, preset, clearPreset, onPrint, askConfirm 
               <td data-label="Duration">{c.duration || '-'}</td>
               <td data-label="Date">{fmtDate(c.date)}</td>
               <td data-label="Actions" className="cell-actions"><div className="actions">
-                <button className="btn small navy" onClick={() => onPrint(c)}>Reprint</button>
+                <button className="btn small navy" onClick={() => onPrint(enrich(c))}>View</button>
+                <button className="btn small ghost" disabled={!!pdfBusy} onClick={() => certPdf(c, 'download')}>Download PDF</button>
+                <button className="btn small ghost" disabled={!!pdfBusy} onClick={() => certPdf(c, 'share')}>Share PDF</button>
                 <button className="btn small ghost" onClick={() => askConfirm(`Delete certificate ${c.number} of ${c.name}?`, () => setData((d) => ({ ...d, certificates: (d.certificates || []).filter((x) => x.id !== c.id) })))}>Delete</button>
               </div></td>
             </tr>
@@ -1909,45 +1953,90 @@ function Certificates({ data, setData, preset, clearPreset, onPrint, askConfirm 
 }
 
 function CertificateDocument({ cert, back }) {
+  const [pdfBusy, setPdfBusy] = useState('');
+  const [pdfMsg, setPdfMsg] = useState('');
+  const full = normalizeCertificate(cert, null);
+  const certPdf = async (mode) => {
+    setPdfBusy(mode); setPdfMsg('');
+    try {
+      const pdfLib = await import('../lib/pdf');
+      const { blob, fileName } = await pdfLib.buildCertificatePdf({ business: BUSINESS, cert: full });
+      if (mode === 'share') {
+        const r = await pdfLib.sharePdf(blob, fileName, 'Certificate — ' + full.name, full.name + ' — ' + full.course + ' certificate, WebXArtist Institute. Student Portal: ' + full.verifyUrl);
+        setPdfMsg(r === 'shared' ? 'Certificate PDF share ho gaya ✓' : r === 'cancelled' ? '' : 'Share support nahi hai — certificate PDF download ho gaya, wahan se WhatsApp par bhej do.');
+      } else { pdfLib.downloadPdf(blob, fileName); setPdfMsg('Certificate PDF download ho gaya ✓'); }
+    } catch (e) { setPdfMsg('Certificate PDF nahi bana, dobara try karo.'); }
+    setPdfBusy('');
+  };
   return (
     <>
-      <div className="row no-print" style={{ marginBottom: 16 }}>
+      <div className="row no-print" style={{ marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
         <button className="btn ghost" onClick={back}>← Back</button>
-        <button className="btn navy" onClick={() => window.print()}>Print / Save PDF</button>
-        <span className="sub">Tip: in the print window choose Landscape, A4, and turn on Background graphics for the navy/gold design.</span>
+        <button className="btn navy" disabled={!!pdfBusy} onClick={() => certPdf('download')}>Download PDF</button>
+        <button className="btn ghost" disabled={!!pdfBusy} onClick={() => certPdf('share')}>Share PDF</button>
+        <button className="btn ghost" onClick={() => window.print()}>Print</button>
+        <span className="sub">Print mein Landscape, A4 aur Background graphics on rakho.</span>
       </div>
-      <CertificateView cert={cert} />
+      {pdfMsg && <p className="sub no-print" style={{ color: '#047857', fontWeight: 700 }}>{pdfMsg}</p>}
+      <CertificateView cert={full} />
     </>
   );
 }
 
+function CertificateQr({ url }) {
+  const matrix = qrMatrix(url);
+  if (!matrix.length) return null;
+  const n = matrix.length;
+  return (
+    <svg className="cert-qr" viewBox={`0 0 ${n} ${n}`} role="img" aria-label="Student Portal QR code">
+      <rect width={n} height={n} fill="#fff" />
+      {matrix.map((row, r) => row.map((dark, col) => dark
+        ? <rect key={r + '-' + col} x={col} y={r} width="1.02" height="1.02" fill="#000" /> : null))}
+    </svg>
+  );
+}
+
 function CertificateView({ cert }) {
+  const c = normalizeCertificate(cert, null);
+  const topics = c.topics || [];
+  const cols = topics.length > 20 ? 3 : 2;
+  const rows = Math.ceil(topics.length / cols) || 0;
+  const columns = Array.from({ length: cols }, (_, i) => topics.slice(i * rows, (i + 1) * rows));
   return (
     <div className="cert-sheet">
+      <span className="cert-corner tl" aria-hidden="true" /><span className="cert-corner tr" aria-hidden="true" />
+      <span className="cert-corner bl" aria-hidden="true" /><span className="cert-corner br" aria-hidden="true" />
       <div className="cert-inner">
         <img className="cert-logo" src="/logo.jpg" alt="WebXArtist logo" />
-        <div className="cert-institute">WebXArtist Institute</div>
-        <div className="cert-address">{BUSINESS.address} · {BUSINESS.phone}</div>
-        <div className="cert-rule" />
-        <div className="cert-title">Certificate of Completion</div>
-        <p className="cert-presented">This is to certify that</p>
-        <div className="cert-name">{cert.name}</div>
-        <p className="cert-body">
-          has successfully completed the <b>{cert.course}</b> course
-          {cert.duration ? <> of <b>{cert.duration}</b> duration</> : null} at WebXArtist Institute, Mumbra,
-          and has demonstrated dedication, practical skills and consistent performance throughout the program.
-        </p>
+        <div className="cert-title">CERTIFICATE</div>
+        <div className="cert-subtitle">OF ACHIEVEMENT</div>
+        <div className="cert-diamonds" aria-hidden="true"><i /><i /><i /><i /><i /></div>
+        <div className="cert-presented"><span /><p>THIS CERTIFICATE IS PROUDLY PRESENTED TO</p><span /></div>
+        <div className="cert-name-row">
+          <i className="cert-gold-diamond" aria-hidden="true" />
+          <div className="cert-name">{c.name || 'Student Name'}</div>
+          <i className="cert-gold-diamond" aria-hidden="true" />
+        </div>
+        {c.number && <div className="cert-number">{c.number}</div>}
+        <p className="cert-body">{certificateBody(c)}</p>
+        <div className={'cert-areas cols-' + cols}>
+          {columns.map((col, i) => (
+            <ul key={i}>{col.map((t) => <li key={t}><i aria-hidden="true" />{t}</li>)}</ul>
+          ))}
+        </div>
+        {c.tools && c.tools.length > 0 && <p className="cert-tools">Tools: {c.tools.join('  ·  ')}</p>}
         <div className="cert-foot">
-          <div className="cert-meta">
-            <div><span>Certificate ID</span><b>{cert.number}</b></div>
-            <div><span>Completion Date</span><b>{fmtDate(cert.date)}</b></div>
+          <div className="cert-director">
+            <div className="cert-director-name">Mr. Zahid Khan</div>
+            <div className="cert-director-line" />
+            <div className="cert-director-role">Director</div>
           </div>
-          <div className="cert-seal" aria-hidden="true">WXA</div>
-          <div className="cert-sign">
-            <div className="cert-sign-name">Khan Zahid</div>
-            <div className="cert-sign-line" />
-            <b>Khan Zahid</b>
-            <span>Founder, WebXArtist Institute &amp; Agency</span>
+          <div className="cert-code">{c.instituteCode}</div>
+          <div className="cert-ornament" aria-hidden="true"><i /><i /><i /></div>
+          <div className="cert-signature" aria-hidden="true">Z Khan</div>
+          <div className="cert-qr-wrap">
+            <CertificateQr url={c.verifyUrl} />
+            <span>Student Portal</span>
           </div>
         </div>
       </div>

@@ -44,6 +44,7 @@ for (const course of DEFAULT_COURSES) {
   const pages = (text.match(/\/Type \/Page[^s]/g) || []).length;
   assert.equal(pages, 1, course.title + ' must be one page, got ' + pages);
   assert.ok(!text.includes('SHOULD-NOT-APPEAR'), course.title + ' personal ID in PDF');
+  assert.ok(text.includes('AlexBrush'), course.title + ' script font embedded');
   console.log(course.title, buf.length, fileName);
 }
 console.log('certificate tests pass');

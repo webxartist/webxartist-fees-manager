@@ -2024,7 +2024,7 @@ function CertificateView({ cert }) {
             <ul key={i}>{col.map((t) => <li key={t}><i aria-hidden="true" />{t}</li>)}</ul>
           ))}
         </div>
-        {c.tools && c.tools.length > 0 && <p className="cert-tools">Tools: {c.tools.join('  ·  ')}</p>}
+        {c.tools && c.tools.length > 0 && <p className="cert-tools">Tools: {c.tools.join(', ')}</p>}
         <div className="cert-foot">
           <div className="cert-director">
             <div className="cert-director-name">Mr. Zahid Khan</div>
@@ -2033,10 +2033,17 @@ function CertificateView({ cert }) {
           </div>
           <div className="cert-code">{c.instituteCode}</div>
           <div className="cert-ornament" aria-hidden="true"><i /><i /><i /></div>
-          <div className="cert-signature" aria-hidden="true">Z Khan</div>
+          <div className="cert-signature" aria-hidden="true">
+            <svg viewBox="0 0 120 78" className="cert-signature-svg">
+              <path d="M18 16 L34 6 L62 3" fill="none" stroke="#191919" strokeWidth="2.4" strokeLinecap="round" />
+              <path d="M62 3 L46 30 L28 56 L12 74" fill="none" stroke="#191919" strokeWidth="2.6" strokeLinecap="round" />
+              <path d="M12 74 L38 66 L70 63" fill="none" stroke="#191919" strokeWidth="2.4" strokeLinecap="round" />
+              <path d="M40 42 L56 54 L72 58" fill="none" stroke="#191919" strokeWidth="2" strokeLinecap="round" />
+            </svg>
+            <span>Khan.</span>
+          </div>
           <div className="cert-qr-wrap">
             <CertificateQr url={c.verifyUrl} />
-            <span>Student Portal</span>
           </div>
         </div>
       </div>

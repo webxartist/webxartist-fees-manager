@@ -47,4 +47,23 @@ for (const course of DEFAULT_COURSES) {
   assert.ok(text.includes('AlexBrush'), course.title + ' script font embedded');
   console.log(course.title, buf.length, fileName);
 }
+
+// Bottom-spacing regression: Director label, signature and QR must sit
+// clear of the inner gold border (PDF border bottom edge y=198mm;
+// preview footer elements lifted well above the sheet bottom).
+const pdfSrc = readFileSync(new URL('../lib/pdf.js', import.meta.url), 'utf8');
+const directorY = Number(pdfSrc.match(/pdf\.text\('Director', 66, ([\d.]+)/)[1]);
+assert.ok(directorY <= 188, 'Director baseline too close to border: ' + directorY);
+const qrY = Number(pdfSrc.match(/const qs = 23, qx = 250, qy = ([\d.]+)/)[1]);
+assert.ok(qrY + 23 <= 188, 'QR bottom too close to border: ' + (qrY + 23));
+assert.ok(!pdfSrc.includes('[198, 195]'), 'signature baseline on border');
+const css = readFileSync(new URL('../app/globals.css', import.meta.url), 'utf8');
+for (const sel of ['.cert-director{', '.cert-qr-wrap{']) {
+  const rule = css.slice(css.indexOf(sel), css.indexOf('}', css.indexOf(sel)));
+  const m = rule.match(/bottom:(\d+)%/);
+  assert.ok(m && Number(m[1]) >= 10, sel + ' bottom lift missing: ' + rule);
+}
+assert.ok(css.includes('container-type:inline-size'), 'cert sheet container scaling');
+console.log('certificate bottom-spacing regression pass');
+
 console.log('certificate tests pass');

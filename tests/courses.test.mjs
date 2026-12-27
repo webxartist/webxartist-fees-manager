@@ -79,4 +79,28 @@ t('360 title stays, eyebrow/tagline vibe coding wording even in stored copy',()=
   assert.equal(c.eyebrow,phrase);
   assert.ok(c.tagline.includes(phrase),c.tagline);
 });
+t('360 bottom topics/tools are Vibe Coding,HTML,CSS,JavaScript,React,Next.js in order; stored copy safeguarded',()=>{
+  const bottom=['Vibe Coding','HTML','CSS','JavaScript','React','Next.js'];
+  const check=(c)=>{
+    assert.deepEqual(c.topics.slice(-6).map(x=>x.split(' —')[0]),bottom);
+    assert.deepEqual(c.tools.slice(-6),bottom);
+    assert.ok(c.topics.some(x=>x.includes('Canva')));
+    assert.ok(c.tools.includes('Canva'));
+    assert.equal(new Set(c.topics.map(x=>x.toLowerCase())).size,c.topics.length);
+    assert.equal(new Set(c.tools.map(x=>x.toLowerCase())).size,c.tools.length);
+  };
+  check(coursesOf({})[0]);
+  check(DEFAULT_COURSES[0]);
+  // Older stored copy: stack scrambled at top, combined website topic,
+  // duplicates, extra topic after the stack, banned platforms.
+  const old={...DEFAULT_COURSES[0],
+    topics:['Next.js pehle','Website banana — HTML, CSS, JavaScript, React aur Next.js ke saath','Vibe Coding — AI ke saath fast website banana','Meta Ads basics','WordPress website','Extra admin topic','Meta Ads basics'],
+    tools:['Next.js','React','Shopify','Meta Business Suite','HTML','Next.js']};
+  const c=coursesOf({courses:[old]})[0];
+  check(c);
+  const all=JSON.stringify(c).toLowerCase();
+  assert.ok(!all.includes('shopify')&&!all.includes('wordpress'));
+  assert.ok(c.topics.indexOf('Extra admin topic')<c.topics.length-6);
+  assert.ok(c.topics.indexOf('Meta Ads basics')<c.topics.length-6);
+});
 console.log(`\n${n}/${n} course tests passed`);

@@ -33,4 +33,14 @@ t('normalize splits lines and strips bullets',()=>{
   const c=normalizeCourse({id:'x',title:'T',topics:'- A\n• B\n\nC',tools:['Canva']});
   assert.deepEqual(c.topics,['A','B','C']);
 });
+t('every default course has card theme/icon/eyebrow',()=>{
+  for(const c of DEFAULT_COURSES){assert.ok(c.theme&&c.accent&&c.accent2&&c.accent3&&c.icon&&c.eyebrow,c.id)}
+  assert.equal(new Set(DEFAULT_COURSES.map(c=>c.theme)).size,5);
+});
+t('fees + theme survive edit override, blank fees stays blank',()=>{
+  const edited={...DEFAULT_COURSES[0],fees:'Rs. 25,000'};
+  const out=coursesOf({courses:[edited]});
+  assert.equal(out[0].fees,'Rs. 25,000'); assert.equal(out[0].theme,'marketing');
+  assert.equal(out[1].fees,'');
+});
 console.log(`\n${n}/${n} course tests passed`);

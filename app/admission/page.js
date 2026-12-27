@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { DEFAULT_COURSES, courseForCategory } from '../../lib/courses';
+import CourseCard from '../course-card';
 
 // Public Online Admission Form for WebXArtist Institute.
 // No login: anyone with the link can submit an admission enquiry.
@@ -24,7 +25,6 @@ export default function AdmissionPage() {
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
   const [courses, setCourses] = useState(DEFAULT_COURSES);
-  const [showDetail, setShowDetail] = useState(false);
   // Admin-edited course details (public catalogue only); defaults if offline.
   useEffect(() => {
     fetch('/api/courses').then((r) => r.json()).then((j) => {
@@ -126,29 +126,8 @@ export default function AdmissionPage() {
               </select>
 
               {selectedCourse && (
-                <div style={{ marginTop: 14, background: '#eef4ff', border: '1px solid #c7dbff', borderRadius: 14, padding: '14px 16px' }}>
-                  <b>{selectedCourse.title}</b>
-                  <div className="sub" style={{ marginTop: 2 }}>{selectedCourse.tagline} · Duration: {selectedCourse.duration}</div>
-                  <button type="button" className="btn small ghost" style={{ marginTop: 10 }}
-                    onClick={() => setShowDetail(!showDetail)}>
-                    {showDetail ? 'Hide Course Details' : 'View Course Details — kya sikhaya jayega?'}
-                  </button>
-                  {showDetail && (
-                    <div style={{ marginTop: 12, color: '#334155', lineHeight: 1.6, fontSize: 15 }}>
-                      <p style={{ marginTop: 0 }}>{selectedCourse.overview}</p>
-                      <b>What you will learn</b>
-                      <ul style={{ margin: '6px 0 12px', paddingLeft: 20 }}>
-                        {selectedCourse.topics.map((t) => <li key={t}>{t}</li>)}
-                      </ul>
-                      <b>Tools:</b> {selectedCourse.tools.join(', ')}
-                      <div style={{ marginTop: 12 }}><b>After this course, you can</b>
-                        <ul style={{ margin: '6px 0 0', paddingLeft: 20 }}>
-                          {selectedCourse.future.map((t) => <li key={t}>{t}</li>)}
-                        </ul>
-                      </div>
-                      <p style={{ marginBottom: 0 }}><b>Career roles:</b> {selectedCourse.roles.join(' · ')}</p>
-                    </div>
-                  )}
+                <div style={{ marginTop: 16 }}>
+                  <CourseCard key={selectedCourse.id} course={selectedCourse} compact />
                 </div>
               )}
 

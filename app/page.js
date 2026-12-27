@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { SEED } from '../lib/seed';
 import { normalizeAadhar, isValidAadhar, formatAadhar, maskAadhar, hasAadhar, aadharBadge, missingAadharCount } from '../lib/aadhar';
 import { coursesOf, normalizeCourse } from '../lib/courses';
+import CourseCard from './course-card';
 import { allocatePayments, balanceOf as balanceOfAlloc, currentBill, invoiceStatus, isValidISODate, addMonthsISO, splitInstalments, regenerateSchedule, deleteInvoiceFromLedger, instalmentSummary, instalmentPlan } from '../lib/billing';
 
 const BUSINESS = {
@@ -1688,47 +1689,8 @@ function Document({ doc, data, person, paidOf, statusOf, bill, back }) {
 // Course catalogue (institute). Same structure will be reused for agency
 // Services later (kind: 'service'). Admin edits save to data.courses and
 // override the seeded defaults; admission form reads /api/courses.
-function CourseDetail({ course }) {
-  const block = (title, items) => items && items.length ? (
-    <div style={{ marginTop: 14 }}>
-      <b>{title}</b>
-      <ul style={{ margin: '6px 0 0', paddingLeft: 20, color: '#334155', lineHeight: 1.6 }}>
-        {items.map((x, i) => <li key={i}>{x}</li>)}
-      </ul>
-    </div>
-  ) : null;
-  return (
-    <div>
-      {course.tagline && <p style={{ margin: '4px 0 0', fontWeight: 700, color: '#0b3d91' }}>{course.tagline}</p>}
-      {course.overview && <p style={{ color: '#334155', lineHeight: 1.6 }}>{course.overview}</p>}
-      <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
-        {course.duration && <span className="pill">Duration: {course.duration}</span>}
-        {course.category && <span className="pill">{course.category}</span>}
-      </div>
-      {course.whoFor && <p style={{ color: '#475569' }}><b>Who can join:</b> {course.whoFor}</p>}
-      {block('What you will learn', course.topics)}
-      {course.tools && course.tools.length > 0 && (
-        <div style={{ marginTop: 14 }}><b>Tools you will use</b>
-          <div className="row" style={{ flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
-            {course.tools.map((t) => <span key={t} className="pill">{t}</span>)}
-          </div>
-        </div>
-      )}
-      {block('After this course, you can', course.future)}
-      {course.roles && course.roles.length > 0 && (
-        <div style={{ marginTop: 14 }}><b>Career roles</b>
-          <div className="row" style={{ flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
-            {course.roles.map((r) => <span key={r} className="pill">{r}</span>)}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
 function Courses({ data, setData, askConfirm }) {
   const courses = coursesOf(data);
-  const [openId, setOpenId] = useState(courses[0] ? courses[0].id : null);
   const [editing, setEditing] = useState(null); // course object or 'new'
   const [shared, setShared] = useState('');
   const saveCourse = (course) => {
@@ -1740,10 +1702,10 @@ function Courses({ data, setData, askConfirm }) {
         : [...existing, clean];
       return { ...d, courses: next };
     });
-    setEditing(null); setOpenId(clean.id);
+    setEditing(null);
   };
   const shareCourse = async (course) => {
-    const text = `WebXArtist Institute, Mumbra\n${course.title} (${course.duration})\n${course.tagline}\n\nWhat you will learn:\n${course.topics.map((t) => '- ' + t).join('\n')}\n\nAfter this course you can: ${course.future.join('; ')}.\n\nAdmission enquiry form: https://fees.webxartist.com/admission\nCall/WhatsApp: +91 81694 13149`;
+    const text = `WebXArtist Institute, Mumbra\n${course.title} (${course.duration}${course.fees ? ', Fees: ' + course.fees : ''})\n${course.tagline}\n\nWhat you will learn:\n${course.topics.map((t) => '- ' + t).join('\n')}\n\nAfter this course you can: ${course.future.join('; ')}.\n\nAdmission enquiry form: https://fees.webxartist.com/admission\nCall/WhatsApp: +91 81694 13149`;
     window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
     setShared(course.id); setTimeout(() => setShared(''), 2500);
   };
@@ -1751,28 +1713,19 @@ function Courses({ data, setData, askConfirm }) {
     <>
       <div className="row between" style={{ flexWrap: 'wrap', gap: 10 }}>
         <h2 style={{ margin: 0 }}>Courses</h2>
-        <button className="btn" onClick={() => setEditing({ id: 'course-' + Date.now(), kind: 'course', title: '', category: '', tagline: '', duration: '', overview: '', whoFor: '', topics: [], tools: [], future: [], roles: [] })}>+ Add Course</button>
+        <button className="btn" onClick={() => setEditing({ id: 'course-' + Date.now(), kind: 'course', title: '', category: '', tagline: '', duration: '', fees: '', overview: '', whoFor: '', topics: [], tools: [], future: [], roles: [] })}>+ Add Course</button>
       </div>
       <p className="sub">Har course ki poori detail — kya sikhaya jayega, duration, aur seekh kar future mein kya kar sakte hain. Admission par student ko ye detail dikhao ya WhatsApp par bhejo. Edit karne par admission form par bhi updated detail dikhegi.</p>
-      <div style={{ display: 'grid', gap: 14, marginTop: 14 }}>
+      <div className="course-grid-wrap">
         {courses.map((course) => {
           const students = (data.people || []).filter((p) => p.kind !== 'client' && inferCategory(p) === course.category).length;
-          const open = openId === course.id;
           return (
-            <section key={course.id} className="card" style={{ padding: 'clamp(16px,3vw,24px)' }}>
-              <div className="row between" style={{ flexWrap: 'wrap', gap: 10, alignItems: 'flex-start' }}>
-                <div>
-                  <h3 style={{ margin: 0 }}>{course.title}</h3>
-                  <span className="sub">{course.duration}{students ? ` · ${students} student(s)` : ''}</span>
-                </div>
-                <div className="actions">
-                  <button className="btn small ghost" onClick={() => setOpenId(open ? null : course.id)}>{open ? 'Hide Details' : 'View Details'}</button>
-                  <button className="btn small ghost" onClick={() => shareCourse(course)}>{shared === course.id ? 'Opening WhatsApp…' : 'Share on WhatsApp'}</button>
-                  <button className="btn small" onClick={() => setEditing(course)}>✏️ Edit</button>
-                </div>
-              </div>
-              {open && <CourseDetail course={course} />}
-            </section>
+            <CourseCard key={course.id} course={course} students={students} actions={(
+              <>
+                <button className="btn small ghost" onClick={() => shareCourse(course)}>{shared === course.id ? 'Opening WhatsApp…' : 'Share on WhatsApp'}</button>
+                <button className="btn small ghost" onClick={() => setEditing(course)}>✏️ Edit</button>
+              </>
+            )} />
           );
         })}
       </div>
@@ -1801,6 +1754,7 @@ function CourseForm({ initial, close, save }) {
         <label>Category (student category se match)<input value={f.category} onChange={set('category')} placeholder="e.g. 360 Digital Marketing" /></label>
         <label>Tagline<input value={f.tagline} onChange={set('tagline')} placeholder="Become a Digital Marketer" /></label>
         <label>Duration<input value={f.duration} onChange={set('duration')} placeholder="e.g. 6 months" /></label>
+        <label>Fees (card par dikhegi, khaali chhodo toh "Admission par confirm")<input value={f.fees || ''} onChange={set('fees')} placeholder="e.g. Rs. 25,000" /></label>
         <label>Overview<textarea rows="3" value={f.overview} onChange={set('overview')} /></label>
         <label>Who can join<textarea rows="2" value={f.whoFor} onChange={set('whoFor')} /></label>
         <label>What you will learn (ek line = ek topic)<textarea rows="8" value={f.topics} onChange={set('topics')} /></label>

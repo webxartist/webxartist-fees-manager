@@ -1,0 +1,36 @@
+name: Unpack deploy zip
+"on":
+  push:
+    paths:
+      - webxartist-fees-manager.zip
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack zip over repository
+        run: |
+          set -euo pipefail
+          test -f webxartist-fees-manager.zip
+          rm -rf /tmp/unpack && mkdir -p /tmp/unpack
+          unzip -q webxartist-fees-manager.zip -d /tmp/unpack
+          SRC=/tmp/unpack
+          if [ ! -f "$SRC/package.json" ]; then
+            CAND=$(find /tmp/unpack -maxdepth 3 -name package.json | head -n 1)
+            if [ -n "$CAND" ]; then SRC=$(dirname "$CAND"); fi
+          fi
+          echo "Source directory: $SRC"
+          ls -la "$SRC"
+          test -f "$SRC/package.json"
+          rsync -a --delete --exclude '.git/' --exclude '.github/' --exclude 'webxartist-fees-manager.zip' --exclude 'node_modules/' --exclude '.next/' "$SRC"/ ./
+          rm -f webxartist-fees-manager.zip .github/workflows/unpack-deploy.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "Deploy course details update from zip"
+          git push

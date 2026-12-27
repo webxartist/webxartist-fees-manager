@@ -1,0 +1,29 @@
+name: Unpack deploy zip (one-off)
+on:
+  push:
+    branches: [main]
+    paths:
+      - "webxartist-fees-manager-no-student-count-20261227-062159.zip"
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack zip over repo
+        run: |
+          set -e
+          mkdir -p /tmp/unpacked
+          unzip -o "webxartist-fees-manager-no-student-count-20261227-062159.zip" -d /tmp/unpacked
+          if [ -f /tmp/unpacked/package.json ]; then SRC=/tmp/unpacked; else SRC=$(dirname "$(find /tmp/unpacked -name package.json | head -n 1)"); fi
+          echo "Source: $SRC"
+          rsync -a --delete --exclude '.git/' --exclude '.github/workflows/unpack-deploy.yml' --exclude 'webxartist-fees-manager-no-student-count-20261227-062159.zip' "$SRC"/ ./
+          rm -f "webxartist-fees-manager-no-student-count-20261227-062159.zip" .github/workflows/unpack-deploy.yml
+      - name: Commit unpacked files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Deploy remove student count update from zip" || echo "Nothing to commit"
+          git push

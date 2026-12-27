@@ -104,6 +104,24 @@ export default function StudentPortalPage() {
                   <div className="v">{student.attendancePercent == null ? '—' : student.attendancePercent + '%'}</div>
                   <div className="s">{student.attendanceMarkedDays ? student.attendanceMarkedDays + ' day(s) marked' : 'Not marked yet'}</div></div>
               </div>
+              {student.courseProgress && (
+                <div style={{ marginTop: 20 }}>
+                  <div className="row between" style={{ alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                    <h3 style={{ margin: 0 }}>📚 My Course Progress</h3>
+                    <span className="pill paid">{student.courseProgress.pct}% completed</span>
+                  </div>
+                  <p className="sub" style={{ marginTop: 6 }}>{student.courseProgress.courseTitle} · {student.courseProgress.completed}/{student.courseProgress.total} topics completed · {student.courseProgress.remaining} remaining</p>
+                  <div className="progress large" aria-label={`Course ${student.courseProgress.pct}% completed`} style={{ margin: '10px 0 14px' }}><i style={{ width: student.courseProgress.pct + '%' }} /></div>
+                  {student.courseProgress.completedTopics.length > 0 && (
+                    <><b style={{ color: '#0a7d42' }}>Completed ✓</b>
+                    <ul style={{ margin: '6px 0 12px', paddingLeft: 20 }}>{student.courseProgress.completedTopics.map((t) => <li key={t} style={{ marginBottom: 4 }}>{t}</li>)}</ul></>
+                  )}
+                  {student.courseProgress.remainingTopics.length > 0 ? (
+                    <><b>Remaining Topics</b>
+                    <ul style={{ margin: '6px 0 0', paddingLeft: 20 }}>{student.courseProgress.remainingTopics.map((t) => <li key={t} style={{ marginBottom: 4 }}>{t}</li>)}</ul></>
+                  ) : <p style={{ color: '#0a7d42', fontWeight: 700 }}>🎉 Course ke saare topics complete ho gaye!</p>}
+                </div>
+              )}
               <a className="btn navy" style={{ width: '100%', minHeight: 52, marginTop: 18 }}
                 href="https://wa.me/918169413149" target="_blank" rel="noreferrer">
                 Chat with Institute on WhatsApp

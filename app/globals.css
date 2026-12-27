@@ -576,3 +576,7 @@ footer{background:transparent;border-top:none;color:var(--ios-secondary)}
   .course-view-btn{flex-basis:100%!important}
 }
 @media(prefers-reduced-motion:reduce){.course-card{transition:none}.course-card:hover{transform:none}.course-details{animation:none}}
+
+/* Course tracking topic rows */
+.course-topic-row{border-bottom:1px solid var(--ios-sep,rgba(60,60,67,.14))}
+.course-topic-row:last-child{border-bottom:none}

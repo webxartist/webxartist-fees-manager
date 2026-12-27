@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { getDb, hasMongo } from '../../../lib/mongodb';
 import { currentBill, todayIST } from '../../../lib/billing';
+import { coursesOf } from '../../../lib/courses';
+import { trackingProgress } from '../../../lib/tracking';
 
 export const dynamic = 'force-dynamic';
 
@@ -118,6 +120,8 @@ export async function POST(req) {
   const bill = currentBill(allocated.map((a) => ({ ...a.inv, balance: a.balance })), todayIST());
   const credit = Math.max(0, paid - total);
 
+  const prog = trackingProgress(student, coursesOf(data));
+
   let present = 0, marked = 0;
   (Array.isArray(data.attendance) ? data.attendance : []).forEach((day) => {
     const r = day && day.records && day.records[student.id];
@@ -141,6 +145,11 @@ export async function POST(req) {
         previousPending: bill.previousAmount, previousMonths: bill.previousMonths,
         currentAmount: bill.currentAmount, totalPayable: bill.totalPayable,
         dueDate: bill.currentDue, status: bill.status, payableMonths: bill.payableMonths,
+      } : null,
+      courseProgress: prog.total > 0 ? {
+        courseTitle: prog.courseTitle, pct: prog.pct,
+        completed: prog.completed, total: prog.total, remaining: prog.remaining,
+        completedTopics: prog.completedTopics, remainingTopics: prog.remainingTopics,
       } : null,
       attendancePercent: marked ? Math.round((present / marked) * 100) : null,
       attendanceMarkedDays: marked,

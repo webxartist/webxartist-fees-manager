@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { SEED } from '../lib/seed';
 import { normalizeAadhar, isValidAadhar, formatAadhar, maskAadhar, hasAadhar, aadharBadge, missingAadharCount } from '../lib/aadhar';
 import { coursesOf, normalizeCourse } from '../lib/courses';
+import { trackingProgress, toggleTopic, addCustomTopic } from '../lib/tracking';
 import CourseCard from './course-card';
 import { allocatePayments, balanceOf as balanceOfAlloc, currentBill, invoiceStatus, isValidISODate, addMonthsISO, splitInstalments, regenerateSchedule, deleteInvoiceFromLedger, instalmentSummary, instalmentPlan } from '../lib/billing';
 
@@ -72,6 +73,8 @@ const durationLabel = (person) => {
 };
 const instalmentLabel = (st) => st && st.instalments
   ? `Instalments: ${st.instalments.total} total · ${st.instalments.paid} paid · ${st.instalments.remaining} remaining` : '';
+const courseProgressLabel = (prog) => prog && prog.total > 0
+  ? `Course progress: ${prog.pct}% · ${prog.completed}/${prog.total} topics completed` : '';
 const categoriesOf = (data) => {
   const seen = new Set(); const out = [];
   const add = (name) => { const n = String(name || '').trim(); if (n && !seen.has(n.toLowerCase())) { seen.add(n.toLowerCase()); out.push(n); } };
@@ -179,6 +182,9 @@ export default function Home() {
     const next = invs.find((i) => balanceOfInv(i) > 0) || null;
     return { invs, total, paid, remaining, credit, advance: credit, next, nextBalance: next ? balanceOfInv(next) : 0, bill: billOf(pid), payments, instalments: instalmentSummary(invs, payments), pct: total > 0 ? Math.min(100, Math.round((paid / total) * 100)) : 0 };
   };
+  const trackingOf = (p) => (p && p.kind !== 'client' ? trackingProgress(p, coursesOf(data)) : null);
+  const toggleStudentTopic = (pid, topic) => setData((d) => ({ ...d, people: d.people.map((x) => x.id === pid ? { ...x, ...toggleTopic(x, topic) } : x) }));
+  const addStudentTopic = (pid, topic) => setData((d) => ({ ...d, people: d.people.map((x) => x.id === pid ? { ...x, ...addCustomTopic(x, coursesOf(d), topic) } : x) }));
   const openProfile = (pid) => { setProfileId(pid); setDoc(null); setMenuOpen(false); if (typeof window !== 'undefined') window.scrollTo({ top: 0 }); };
 
   const stats = useMemo(() => {
@@ -485,7 +491,7 @@ export default function Home() {
         ) : doc ? (
           <Document doc={doc} data={data} person={person} paidOf={paidOf} statusOf={statusOf} bill={billOf(doc.inv.personId)} back={() => setDoc(null)} />
         ) : profileId && person(profileId).id ? (
-          <PersonProfile p={person(profileId)} st={personStats(profileId)} paidOf={paidOf} statusOf={statusOf} waLink={waLink}
+          <PersonProfile p={person(profileId)} st={personStats(profileId)} tracking={trackingOf(person(profileId))} onToggleTopic={(topic) => toggleStudentTopic(profileId, topic)} onAddTopic={(topic) => addStudentTopic(profileId, topic)} paidOf={paidOf} statusOf={statusOf} waLink={waLink}
             back={() => setProfileId(null)}
             onInvoice={() => setModal({ type: 'invoice', personId: profileId })}
             onPay={(inv) => setModal({ type: 'payment', inv })}
@@ -525,7 +531,7 @@ export default function Home() {
               <button className="btn ghost" onClick={goHome}>⌂ Switch Section</button>
             </div>
             <h2>Collect Now</h2>
-            <CollectNowTable list={sectionCollectNow} person={person} waLink={waLink} onProfile={openProfile}
+            <CollectNowTable list={sectionCollectNow} person={person} waLink={waLink} onProfile={openProfile} trackingOf={trackingOf}
               onPay={(inv) => setModal({ type: 'payment', inv })} empty="Nothing due. All payments are clear." />
             <div className="note"><b>Database:</b> {mode === 'mongodb' ? 'Connected to MongoDB Atlas (free tier) — data is saved in the cloud.' : 'Sample mode — connect free MongoDB Atlas (set MONGODB_URI) to save data in the cloud on every device.'} Use Export CSV regularly as backup.</div>
           </>
@@ -1048,7 +1054,7 @@ function Attendance({ data, setData }) {
 // outstanding) instead of appearing as separate monthly reminders. The
 // WhatsApp reminder already carries the same merged pending-months format,
 // and Collect applies to the oldest unpaid instalment first.
-function CollectNowTable({ list, person, waLink, onPay, empty, onProfile }) {
+function CollectNowTable({ list, person, waLink, onPay, empty, onProfile, trackingOf }) {
   if (!list.length) return <p style={{ color: '#64748b' }}>{empty}</p>;
   return (
     <div className="table-wrap"><table className="table">
@@ -1062,7 +1068,7 @@ function CollectNowTable({ list, person, waLink, onPay, empty, onProfile }) {
           const unit = isClient && billingType(p) !== 'Monthly' ? 'invoice' : 'month';
           return (
             <tr key={row.personId}>
-              <td data-label="Name"><span>{onProfile ? <button type="button" className="name-link" onClick={() => onProfile(p.id)}>{p.name}</button> : p.name}<span className="sub" style={{ display: 'block' }}>{isClient ? 'Agency Client' : 'Institute Student'}{p.course ? ' · ' + p.course : ''}</span></span></td>
+              <td data-label="Name"><span>{onProfile ? <button type="button" className="name-link" onClick={() => onProfile(p.id)}>{p.name}</button> : p.name}<span className="sub" style={{ display: 'block' }}>{isClient ? 'Agency Client' : 'Institute Student'}{p.course ? ' · ' + p.course : ''}</span>{!isClient && trackingOf && trackingOf(p) && trackingOf(p).total > 0 && <span className="sub" style={{ display: 'block', fontWeight: 700, color: '#0b3d91' }}>📚 Course {trackingOf(p).pct}% · {trackingOf(p).completed}/{trackingOf(p).total} topics</span>}</span></td>
               <td data-label="Current Bill">{bill.previousAmount > 0
                 ? <span><b>{inr(bill.totalPayable)} payable now</b><span className="sub" style={{ display: 'block' }}>Previous pending {inr(bill.previousAmount)} ({bill.previousMonths} {unit}{bill.previousMonths === 1 ? '' : 's'}) + Current {unit} {inr(bill.currentAmount)} = {inr(bill.totalPayable)}</span></span>
                 : isPending
@@ -1217,6 +1223,7 @@ function PeopleList({ kind, data, personStats, onAdd, onInvoice, onProfile, sele
                   <div><span>Remaining</span><b className={st.remaining > 0 ? 'red' : 'green'}>{inr(st.remaining)}</b></div>
                 </div>
                 {isStudent && st.instalments.total > 0 && <div className="sub" style={{ marginTop: 8, fontWeight: 600 }}>{instalmentLabel(st)}</div>}
+                {isStudent && (() => { const prog = trackingProgress(p, coursesOf(data)); return prog.total > 0 ? <div style={{ marginTop: 8 }}><div className="row between"><span className="sub" style={{ fontWeight: 700 }}>📚 Course progress</span><b style={{ color: '#0b3d91' }}>{prog.pct}%</b></div><div className="progress" aria-label={`Course ${prog.pct}% completed`} style={{ marginTop: 4 }}><i style={{ width: prog.pct + '%' }} /></div><div className="sub" style={{ marginTop: 4 }}>{prog.completed}/{prog.total} topics completed · {prog.remaining} remaining</div></div> : null; })()}
                 <div className="progress" aria-label={`${st.pct}% paid`}><i style={{ width: st.pct + '%' }} /></div>
                 <div className="row between profile-foot">
                   <span className="sub">{st.pct}% paid{st.credit > 0 ? ' · Advance ' + inr(st.credit) : st.bill && st.bill.totalPayable > 0 ? ` · Current bill ${inr(st.bill.totalPayable)}${st.bill.previousAmount > 0 ? ' (incl. previous pending)' : ''} · ${fmtDate(st.bill.currentDue)}` : st.total > 0 ? ' · Fully paid ✓' : ' · No invoice yet'}</span>
@@ -1231,9 +1238,10 @@ function PeopleList({ kind, data, personStats, onAdd, onInvoice, onProfile, sele
   );
 }
 
-function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay, onDoc, onReceipt, onDeletePayment, onEditPayment, onToggleStatus, onEdit, onCertificate, upiId, onAskReview, onEditInvoice, onDeleteInvoice, onEditInstalments }) {
+function PersonProfile({ p, st, tracking, onToggleTopic, onAddTopic, paidOf, statusOf, waLink, back, onInvoice, onPay, onDoc, onReceipt, onDeletePayment, onEditPayment, onToggleStatus, onEdit, onCertificate, upiId, onAskReview, onEditInvoice, onDeleteInvoice, onEditInstalments }) {
   const isStudent = p.kind !== 'client';
   const [showAadhar, setShowAadhar] = useState(false);
+  const [newTopic, setNewTopic] = useState('');
   return (
     <>
       <div className="row between no-print">
@@ -1274,6 +1282,28 @@ function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay
         <div className="row between"><b>Payment progress</b><span>{st.pct}% paid</span></div>
         <div className="progress large"><i style={{ width: st.pct + '%' }} /></div>
       </div>
+      {isStudent && tracking && tracking.total > 0 && (
+        <>
+          <div className="row between" style={{ alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <h2 style={{ margin: 0 }}>📚 Course Tracking — {tracking.courseTitle}</h2>
+            <span className="pill paid">{tracking.pct}% completed</span>
+          </div>
+          <p className="sub" style={{ marginTop: 6 }}>{courseProgressLabel(tracking)} · {tracking.remaining} topic(s) remaining. Jo topic padha diya, uspar tick kar do — progress student portal par bhi dikhega.</p>
+          <div className="progress large" aria-label={`Course ${tracking.pct}% completed`} style={{ margin: '10px 0 14px' }}><i style={{ width: tracking.pct + '%' }} /></div>
+          <div className="ios-list" style={{ marginBottom: 14 }}>
+            {tracking.topics.map((t) => (
+              <label key={t.title} className="course-topic-row" style={{ display: 'flex', gap: 12, alignItems: 'flex-start', padding: '12px 14px', cursor: 'pointer', minHeight: 48 }}>
+                <input type="checkbox" checked={t.done} onChange={() => onToggleTopic && onToggleTopic(t.title)} style={{ width: 22, height: 22, marginTop: 1, flexShrink: 0 }} aria-label={`Mark completed: ${t.title}`} />
+                <span style={{ textDecoration: t.done ? 'line-through' : 'none', color: t.done ? '#64748b' : 'inherit', fontWeight: t.done ? 400 : 600 }}>{t.title}{t.custom && <span className="tag" style={{ marginLeft: 8 }}>Custom</span>}{t.done && <span className="pill paid" style={{ marginLeft: 8 }}>Completed ✓</span>}</span>
+              </label>
+            ))}
+          </div>
+          <form className="row no-print" style={{ gap: 10, flexWrap: 'wrap', marginBottom: 20 }} onSubmit={(e) => { e.preventDefault(); if (newTopic.trim() && onAddTopic) { onAddTopic(newTopic.trim()); setNewTopic(''); } }}>
+            <input value={newTopic} onChange={(e) => setNewTopic(e.target.value)} placeholder="Add custom topic for this student" style={{ flex: '1 1 240px', minHeight: 48, fontSize: 16 }} maxLength={160} />
+            <button className="btn navy" type="submit" disabled={!newTopic.trim()}>+ Add Topic</button>
+          </form>
+        </>
+      )}
       <div className="row between no-print" style={{ alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
         <h2 style={{ margin: 0 }}>{isStudent ? 'Instalment Schedule' : 'Invoice Schedule'}{isStudent && st.instalments.total > 0 ? ' — ' + instalmentLabel(st) : ''}</h2>
         {isStudent && onEditInstalments && <button className="btn navy" onClick={onEditInstalments}>✏️ Edit Instalments</button>}

@@ -51,4 +51,24 @@ t('360 has Canva/Vibe Coding/website stack, no Shopify/WordPress even in stored 
   for(const k of ['Canva','Vibe Coding','HTML','CSS','JavaScript','React','Next.js']) assert.ok(c.tools.includes(k),k);
   assert.ok(c.topics.some(x=>x.includes('Vibe Coding')));
 });
+t('graphic order MS Office,Canva,Photoshop,Illustrator,AI then others; stored copy safeguarded no dup',()=>{
+  const g=coursesOf({}).find(c=>c.id==='course-graphic-designing');
+  assert.deepEqual(g.tools.slice(0,5),['MS Office','Canva','Photoshop','Illustrator','AI Tools']);
+  for(const [i,k] of ['Basics MS Office','Canva','Photoshop','Illustrator','AI Tools'].entries()) assert.ok(g.topics[i].includes(k),g.topics[i]);
+  const old={...g,topics:['Photoshop old','Canva old','Photoshop old'],tools:['Photoshop','Canva','Photoshop']};
+  const out=coursesOf({courses:[old]}).find(c=>c.id===g.id);
+  assert.ok(out.topics[0].includes('MS Office')); assert.ok(out.topics[1].includes('Canva')); assert.ok(out.topics[2].includes('Photoshop'));
+  assert.equal(new Set(out.topics.map(x=>x.toLowerCase())).size,out.topics.length);
+  assert.equal(new Set(out.tools.map(x=>x.toLowerCase())).size,out.tools.length);
+});
+t('CCC order Excel Word PowerPoint Hardware Typing Email Canva Photoshop Browsing; stored safeguarded',()=>{
+  const c=coursesOf({}).find(x=>x.id==='course-core-concepts');
+  const keys=['MS Excel','MS Word','MS PowerPoint','Hardware','Typing','Email & Internet','Canva','Photoshop','Browsing'];
+  keys.forEach((k,i)=>assert.ok(c.topics[i].includes(k),c.topics[i]));
+  assert.deepEqual(c.tools.slice(0,7),['MS Excel','MS Word','MS PowerPoint','Canva','Photoshop','Email & Internet','Web Browser']);
+  const old={...c,topics:['Typing practice','MS Word docs','MS Word docs'],tools:['MS Word','MS Word']};
+  const out=coursesOf({courses:[old]}).find(x=>x.id===c.id);
+  keys.forEach((k,i)=>assert.ok(out.topics[i].toLowerCase().includes(k.toLowerCase().split(' /')[0]),out.topics[i]));
+  assert.equal(new Set(out.topics.map(x=>x.toLowerCase())).size,out.topics.length);
+});
 console.log(`\n${n}/${n} course tests passed`);

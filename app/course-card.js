@@ -36,6 +36,35 @@ function HeroArt({ course }) {
   );
 }
 
+// Coloured icon chip per tool (brand-style initials, local CSS only).
+const TOOL_ICONS = [
+  [/photoshop/i, 'Ps', '#001e36', '#31a8ff'], [/illustrator/i, 'Ai', '#330000', '#ff9a00'],
+  [/canva/i, 'C', '#00c4cc', '#ffffff'], [/coreldraw/i, 'Cd', '#39b54a', '#ffffff'],
+  [/ms excel|excel/i, 'X', '#217346', '#ffffff'], [/ms word|word/i, 'W', '#2b579a', '#ffffff'],
+  [/powerpoint/i, 'P', '#d24726', '#ffffff'], [/ms office|microsoft office/i, 'O', '#d83b01', '#ffffff'],
+  [/meta|facebook|instagram/i, 'M', '#0866ff', '#ffffff'], [/google ads/i, 'G', '#4285f4', '#ffffff'],
+  [/google business/i, 'G', '#34a853', '#ffffff'], [/analytics/i, 'A', '#f9ab00', '#ffffff'],
+  [/chatgpt|ai tools|vibe coding/i, 'AI', '#10a37f', '#ffffff'], [/html/i, '</>', '#e34f26', '#ffffff'],
+  [/css/i, '#', '#1572b6', '#ffffff'], [/javascript/i, 'JS', '#f7df1e', '#111111'],
+  [/react/i, 'R', '#20232a', '#61dafb'], [/next/i, 'N', '#000000', '#ffffff'],
+  [/node/i, 'N', '#339933', '#ffffff'], [/mongo/i, 'M', '#00684a', '#ffffff'],
+  [/github/i, 'GH', '#24292e', '#ffffff'], [/vercel/i, 'V', '#000000', '#ffffff'],
+  [/whatsapp/i, 'WA', '#25d366', '#ffffff'], [/email|internet/i, '@', '#7c3aed', '#ffffff'],
+  [/browser|browsing/i, '◎', '#0ea5e9', '#ffffff'], [/typing/i, '⌨', '#475569', '#ffffff'],
+  [/drive/i, 'D', '#34a853', '#ffffff'],
+];
+export function ToolChip({ tool }) {
+  const hit = TOOL_ICONS.find(([re]) => re.test(tool));
+  const label = hit ? hit[1] : tool.replace(/[^A-Za-z ]/g, '').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '•';
+  const bg = hit ? hit[2] : '#334155'; const fg = hit ? hit[3] : '#ffffff';
+  return (
+    <span className="course-tool-chip">
+      <span className="course-tool-icon" style={{ background: bg, color: fg }} aria-hidden="true">{label}</span>
+      <span>{tool}</span>
+    </span>
+  );
+}
+
 function DetailBlock({ title, items, accent }) {
   if (!items || !items.length) return null;
   return (
@@ -55,7 +84,7 @@ export function CourseDetails({ course }) {
       {course.tools && course.tools.length > 0 && (
         <div className="course-detail-block">
           <h4><span style={{ background: course.accent2 }} />Tools you will use</h4>
-          <div className="course-chip-row">{course.tools.map((t) => <span key={t} className="course-tool-chip">{t}</span>)}</div>
+          <div className="course-chip-row course-tools-row">{course.tools.map((t) => <ToolChip key={t} tool={t} />)}</div>
         </div>
       )}
       <DetailBlock title="After this course, you can" items={course.future} accent={course.accent2} />

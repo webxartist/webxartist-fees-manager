@@ -562,7 +562,9 @@ footer{background:transparent;border-top:none;color:var(--ios-secondary)}
 .course-detail-block ul{padding-left:21px;color:#334155;line-height:1.62;display:grid;gap:4px}
 .course-chip-row{display:flex;flex-wrap:wrap;gap:8px}
 .course-tool-chip,.course-role-chip{padding:6px 12px;border-radius:999px;font-size:13px;font-weight:700}
-.course-tool-chip{background:#eef4ff;color:#0b3d91}
+.course-tools-row{gap:9px}
+.course-tool-chip{display:inline-flex;align-items:center;gap:8px;background:#fff;border:1px solid #dbe6f5;color:#0b2a52;padding:5px 12px 5px 5px;box-shadow:0 3px 10px rgba(11,27,51,.07)}
+.course-tool-icon{flex:0 0 auto;min-width:30px;height:30px;padding:0 5px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:900;letter-spacing:.01em}
 .course-role-chip{background:linear-gradient(90deg,color-mix(in srgb,var(--course-a) 14%,#fff),color-mix(in srgb,var(--course-b) 14%,#fff));color:var(--course-c)}
 @media(max-width:520px){
   .course-hero{height:176px}.course-card.compact .course-hero{height:158px}

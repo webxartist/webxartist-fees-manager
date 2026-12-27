@@ -1,0 +1,36 @@
+name: unpack-20261227-115954
+on:
+  push:
+    paths: [".github/workflows/unpack-20261227-115954.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack and commit
+        run: |
+          set -e
+          ZIP="webxartist-fees-manager-certificate-reference-20261227-115954.zip"
+          rm -rf /tmp/unpack && mkdir -p /tmp/unpack
+          unzip -o "$ZIP" -d /tmp/unpack
+          rm -rf /tmp/unpack/__MACOSX
+          find /tmp/unpack -name .DS_Store -delete
+          entries=$(find /tmp/unpack -mindepth 1 -maxdepth 1 | wc -l)
+          src=/tmp/unpack
+          if [ "$entries" -eq 1 ]; then
+            only=$(find /tmp/unpack -mindepth 1 -maxdepth 1)
+            if [ -d "$only" ] && { [ -f "$only/package.json" ] || [ -d "$only/app" ]; }; then src="$only"; fi
+          fi
+          rm -rf "$src/.git"
+          cp -a "$src"/. .
+          rm -f "$ZIP" .github/workflows/unpack-20261227-115954.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "Deploy certificate reference design 20261227-115954"
+          git push

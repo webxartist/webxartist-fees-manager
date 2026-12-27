@@ -1723,6 +1723,20 @@ function Courses({ data, setData, askConfirm }) {
   const courses = coursesOf(data);
   const [editing, setEditing] = useState(null); // course object or 'new'
   const [shared, setShared] = useState('');
+  const [pdfBusy, setPdfBusy] = useState('');
+  const [pdfMsg, setPdfMsg] = useState('');
+  const coursePdf = async (course, mode) => {
+    setPdfBusy(course.id + mode); setPdfMsg('');
+    try {
+      const pdfLib = await import('../lib/pdf');
+      const { blob, fileName } = await pdfLib.buildCourseCardPdf({ business: BUSINESS, course });
+      if (mode === 'share') {
+        const r = await pdfLib.sharePdf(blob, fileName, course.title + ' — WebXArtist Institute', course.title + ' course card — WebXArtist Institute, Mumbra. Admission: https://fees.webxartist.com/admission');
+        setPdfMsg(r === 'shared' ? 'PDF card share ho gaya ✓' : r === 'cancelled' ? '' : 'Share support nahi hai — PDF card download ho gaya, wahan se WhatsApp par bhej do.');
+      } else { pdfLib.downloadPdf(blob, fileName); setPdfMsg('PDF card download ho gaya ✓'); }
+    } catch (e) { setPdfMsg('PDF card nahi bana, dobara try karo.'); }
+    setPdfBusy('');
+  };
   const saveCourse = (course) => {
     const clean = normalizeCourse(course);
     setData((d) => {
@@ -1746,12 +1760,15 @@ function Courses({ data, setData, askConfirm }) {
         <button className="btn" onClick={() => setEditing({ id: 'course-' + Date.now(), kind: 'course', title: '', category: '', tagline: '', duration: '', fees: '', overview: '', whoFor: '', topics: [], tools: [], future: [], roles: [] })}>+ Add Course</button>
       </div>
       <p className="sub">Har course ki poori detail — kya sikhaya jayega, duration, aur seekh kar future mein kya kar sakte hain. Admission par student ko ye detail dikhao ya WhatsApp par bhejo. Edit karne par admission form par bhi updated detail dikhegi.</p>
+      {pdfMsg && <p className="sub" style={{ color: '#047857', fontWeight: 700 }}>{pdfMsg}</p>}
       <div className="course-grid-wrap">
         {courses.map((course) => {
           return (
             <CourseCard key={course.id} course={course} actions={(
               <>
-                <button className="btn small ghost" onClick={() => shareCourse(course)}>{shared === course.id ? 'Opening WhatsApp…' : 'Share on WhatsApp'}</button>
+                <button className="btn small" disabled={!!pdfBusy} onClick={() => coursePdf(course, 'share')}>{pdfBusy === course.id + 'share' ? 'PDF ban raha hai…' : 'Share PDF Card'}</button>
+                <button className="btn small ghost" disabled={!!pdfBusy} onClick={() => coursePdf(course, 'download')}>{pdfBusy === course.id + 'download' ? 'PDF ban raha hai…' : 'Download PDF Card'}</button>
+                <button className="btn small ghost" onClick={() => shareCourse(course)}>{shared === course.id ? 'Opening WhatsApp…' : 'WhatsApp Text'}</button>
                 <button className="btn small ghost" onClick={() => setEditing(course)}>✏️ Edit</button>
               </>
             )} />

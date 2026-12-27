@@ -1,0 +1,26 @@
+name: Unpack once 20261227-114121
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack uploaded zip
+        run: |
+          set -euo pipefail
+          ZIP="webxartist-fees-manager-graphic-no-coreldraw-20261227-114121.zip"
+          test -f "$ZIP"
+          rm -rf /tmp/unpack && mkdir -p /tmp/unpack
+          unzip -q "$ZIP" -d /tmp/unpack
+          if [ -f /tmp/unpack/package.json ]; then SRC=/tmp/unpack; else SRC=$(find /tmp/unpack -maxdepth 2 -name package.json -printf '%h\n' | head -n1); fi
+          test -n "$SRC" && test -f "$SRC/package.json"
+          rsync -a --delete --exclude='.git/' --exclude='.github/workflows/unpack-once-*.yml' --exclude='*.zip' "$SRC"/ ./
+          git rm -f --ignore-unmatch "$ZIP" .github/workflows/unpack-once-20261227-114121.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Remove CorelDRAW from Graphic Designing course"
+          git push

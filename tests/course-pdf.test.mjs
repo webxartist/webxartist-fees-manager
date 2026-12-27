@@ -8,6 +8,8 @@ for(const course of DEFAULT_COURSES){
   assert.equal(buf.subarray(0,5).toString(),'%PDF-',course.title);
   assert.ok(buf.length>3000,course.title+' size '+buf.length);
   assert.equal(fileName,coursePdfFileName(course));
+  const pages=(buf.toString('latin1').match(/\/Type \/Page[^s]/g)||[]).length;
+  assert.equal(pages,1,course.title+' must fit one page, got '+pages);
   console.log(course.title,buf.length,fileName);
 }
 console.log('course-pdf tests pass');

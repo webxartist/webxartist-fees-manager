@@ -127,9 +127,12 @@ export default function StudentPortalPage() {
                 Chat with Institute on WhatsApp
               </a>
               <button className="btn ghost" type="button" style={{ width: '100%', marginTop: 10 }}
-                onClick={() => { setStudent(null); setF({ studentId: '', phone: '' }); }}>
-                Check Another Student
+                onClick={() => { setStudent(null); setF({ studentId: '', phone: '' }); setError(''); }}>
+                Logout
               </button>
+              <p className="sub" style={{ textAlign: 'center', marginTop: 10, fontSize: 13 }}>
+                Ye sirf aapki apni details hain. Kaam ho jaye toh Logout kar dein.
+              </p>
             </div>
           )}
         </div>

@@ -63,12 +63,16 @@ export async function POST(req) {
   const batch = clean(body.batch, 60);
   const address = clean(body.address, 160);
   const note = clean(body.note, 400);
+  const aadharNumber = clean(body.aadharNumber, 20).replace(/\D/g, '');
 
   if (name.length < 2) {
     return NextResponse.json({ ok: false, error: 'Please enter the student full name.' }, { status: 400 });
   }
   if (!/^[6-9]\d{9}$/.test(phone)) {
     return NextResponse.json({ ok: false, error: 'Please enter a valid 10-digit WhatsApp number.' }, { status: 400 });
+  }
+  if (aadharNumber && !/^\d{12}$/.test(aadharNumber)) {
+    return NextResponse.json({ ok: false, error: 'Please enter a valid 12-digit Aadhar number, or leave it blank.' }, { status: 400 });
   }
   if (!CATEGORIES.includes(category)) {
     return NextResponse.json({ ok: false, error: 'Please select a valid course category.' }, { status: 400 });
@@ -95,6 +99,7 @@ export async function POST(req) {
     courseName: course,
     batch,
     address,
+    aadharNumber,
     date: todayIST(),
     status: 'New',
     source: 'Online Admission Form',

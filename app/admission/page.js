@@ -17,7 +17,7 @@ const INSTITUTE_WHATSAPP = '918169413149';
 
 export default function AdmissionPage() {
   const [f, setF] = useState({
-    name: '', phone: '', category: '', course: '', batch: '', address: '', note: '', website: '',
+    name: '', phone: '', aadharNumber: '', category: '', course: '', batch: '', address: '', note: '', website: '',
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -32,12 +32,14 @@ export default function AdmissionPage() {
     if (name.length < 2) { setError('Please enter the student full name.'); return; }
     if (!/^[6-9]\d{9}$/.test(phone)) { setError('Please enter a valid 10-digit WhatsApp number.'); return; }
     if (!f.category) { setError('Please select a course category.'); return; }
+    const aadharNumber = f.aadharNumber.replace(/\D/g, '');
+    if (aadharNumber && !/^\d{12}$/.test(aadharNumber)) { setError('Please enter a valid 12-digit Aadhar number, or leave it blank.'); return; }
     setBusy(true);
     try {
       const r = await fetch('/api/admission', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...f, name, phone }),
+        body: JSON.stringify({ ...f, name, phone, aadharNumber }),
       });
       const j = await r.json().catch(() => null);
       if (!r.ok || !j || !j.ok) {
@@ -99,6 +101,13 @@ export default function AdmissionPage() {
               <label htmlFor="adm-phone">WhatsApp Number *</label>
               <input id="adm-phone" required type="tel" inputMode="tel" autoComplete="tel"
                 value={f.phone} onChange={set('phone')} placeholder="10-digit mobile number" maxLength={15} />
+
+              <label htmlFor="adm-aadhar">Aadhar Number</label>
+              <input id="adm-aadhar" inputMode="numeric" autoComplete="off"
+                value={f.aadharNumber.replace(/\D/g, '').slice(0, 12).replace(/(\d{4})(?=\d)/g, '$1 ')}
+                onChange={(e) => setF({ ...f, aadharNumber: e.target.value.replace(/\D/g, '').slice(0, 12) })}
+                placeholder="XXXX XXXX XXXX (12 digits)" maxLength={14} />
+              <p className="sub" style={{ marginTop: 4 }}>Admission ke liye Aadhar number chahiye. Ye sirf institute ke record ke liye hai.</p>
 
               <label htmlFor="adm-category">Course Category *</label>
               <select id="adm-category" required value={f.category} onChange={set('category')}>

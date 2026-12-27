@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SEED } from '../lib/seed';
+import { normalizeAadhar, isValidAadhar, formatAadhar, maskAadhar, hasAadhar, aadharBadge, missingAadharCount } from '../lib/aadhar';
 import { allocatePayments, balanceOf as balanceOfAlloc, currentBill, invoiceStatus, isValidISODate, addMonthsISO, splitInstalments, regenerateSchedule, deleteInvoiceFromLedger, instalmentSummary, instalmentPlan } from '../lib/billing';
 
 const BUSINESS = {
@@ -315,13 +316,16 @@ export default function Home() {
   }
 
   function exportCSV() {
-    const rows = [['Invoice', 'Name', 'Type', 'Category', 'Student Status', 'Course Duration (months)', 'Title', 'Amount', 'Paid (allocated)', 'Balance', 'Advance/Credit', 'Due Date', 'Status']];
+    const rows = [['Invoice', 'Name', 'Type', 'Category', 'Student Status', 'Course Duration (months)', 'Aadhar Number', 'Title', 'Amount', 'Paid (allocated)', 'Balance', 'Advance/Credit', 'Due Date', 'Status']];
     const creditShown = new Set();
     data.invoices.filter((inv) => !section || (section === 'agency') === (person(inv.personId).kind === 'client')).forEach((inv) => {
       const p = person(inv.personId);
       const credit = creditShown.has(inv.personId) ? 0 : personStats(inv.personId).credit;
       creditShown.add(inv.personId);
-      rows.push([inv.number, p.name || '', p.kind || '', p.kind === 'client' ? inferClientCategory(p) + ' / ' + billingType(p) : inferCategory(p), studentStatus(p), p.kind === 'client' ? '' : (durationMonths(p) || ''), inv.title, inv.amount, paidOf(inv.id), balanceOfInv(inv), credit, inv.due, statusOf(inv)]);
+      rows.push([inv.number, p.name || '', p.kind || '', p.kind === 'client' ? inferClientCategory(p) + ' / ' + billingType(p) : inferCategory(p), studentStatus(p), p.kind === 'client' ? '' : (durationMonths(p) || ''), p.kind === 'client' ? '' : (hasAadhar(p) ? formatAadhar(p.aadharNumber) : ''), inv.title, inv.amount, paidOf(inv.id), balanceOfInv(inv), credit, inv.due, statusOf(inv)]);
+    });
+    data.people.filter((x) => x.kind !== 'client' && !data.invoices.some((inv) => inv.personId === x.id) && (!section || section !== 'agency')).forEach((x) => {
+      rows.push(['', x.name || '', x.kind || 'student', inferCategory(x), studentStatus(x), durationMonths(x) || '', hasAadhar(x) ? formatAadhar(x.aadharNumber) : '', 'No invoice yet', 0, 0, 0, 0, '', '']);
     });
     const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
     const a = document.createElement('a');
@@ -505,7 +509,7 @@ export default function Home() {
               onOpen={(t) => { setTab(t); setProfileId(null); setDoc(null); }} />
             <div className="cards grid gap-4">
               <div className="card"><div className="k">{isAgency ? 'Agency Dues' : 'Institute Fees Due'}</div><div className="v">{inr(isAgency ? stats.agencyDue : stats.instDue)}</div><div className="s">{isAgency ? 'Client invoice balance' : 'Student fees balance'}</div></div>
-              <div className="card"><div className="k">{isAgency ? 'Clients' : 'Students'}</div><div className="v">{isAgency ? clientsCount : studentsCount}</div><div className="s">{isAgency ? monthlyClients + ' monthly · ' + (clientsCount - monthlyClients) + ' one-time' : data.people.filter((x) => x.kind !== 'client' && studentStatus(x) === 'Active').length + ' active'}</div></div>
+              <div className="card"><div className="k">{isAgency ? 'Clients' : 'Students'}</div><div className="v">{isAgency ? clientsCount : studentsCount}</div><div className="s">{isAgency ? monthlyClients + ' monthly · ' + (clientsCount - monthlyClients) + ' one-time' : data.people.filter((x) => x.kind !== 'client' && studentStatus(x) === 'Active').length + ' active · ' + missingAadharCount(data.people) + ' Aadhar missing'}</div></div>
               <div className="card"><div className="k">Collected This Month</div><div className="v">{inr(isAgency ? stats.agencyCollected : stats.instCollected)}</div><div className="s">{isAgency ? stats.overdueAgency : stats.overdueInst} {isAgency ? 'client(s)' : 'student(s)'} with pending payment</div></div>
               <div className="card"><div className="k">Expenses This Month</div><div className="v">{inr(isAgency ? stats.agencyExpenses : stats.instExpenses)}</div><div className="s">{isAgency ? 'Agency' : 'Institute'} + Other expenses</div></div>
               <div className="card"><div className="k">Collection - Expenses</div><div className={'v ' + ((isAgency ? stats.agencyNet : stats.instNet) >= 0 ? 'green' : 'red')}>{inr(isAgency ? stats.agencyNet : stats.instNet)}</div><div className="s">This month balance</div></div>
@@ -561,7 +565,7 @@ export default function Home() {
                 name: e.name || '', phone: e.phone || '',
                 category: e.category || (categoriesOf(data).includes(inferCategory({ kind: 'student', course: e.course })) ? inferCategory({ kind: 'student', course: e.course }) : ''),
                 course: e.courseName || e.course || '',
-                batch: e.batch || '', address: e.address || '',
+                batch: e.batch || '', address: e.address || '', aadharNumber: e.aadharNumber || '',
               },
             })} />
         ) : tab === 'projects' ? (
@@ -674,7 +678,7 @@ export default function Home() {
               // Clients (Monthly/One-Time) are never touched here.
               setData((d) => {
                 const cur = d.people.find((x) => x.id === modal.personId) || {};
-                const updated = { ...cur, name: edited.name, phone: edited.phone, studentId: edited.studentId, course: edited.course, category: edited.category, batch: edited.batch, address: edited.address, status: edited.status, startDate: edited.startDate || cur.startDate, ...(cur.kind === 'client' ? { billingType: edited.billingType } : { durationMonths: edited.durationMonths || undefined, instalmentCount: edited.instalmentCount || cur.instalmentCount }) };
+                const updated = { ...cur, name: edited.name, phone: edited.phone, studentId: edited.studentId, aadharNumber: cur.kind === 'client' ? cur.aadharNumber : (edited.aadharNumber || ''), course: edited.course, category: edited.category, batch: edited.batch, address: edited.address, status: edited.status, startDate: edited.startDate || cur.startDate, ...(cur.kind === 'client' ? { billingType: edited.billingType } : { durationMonths: edited.durationMonths || undefined, instalmentCount: edited.instalmentCount || cur.instalmentCount }) };
                 const curInvs = d.invoices.filter((i) => i.personId === modal.personId);
                 const curTotal = curInvs.reduce((sum, i) => sum + Number(i.amount || 0), 0);
                 const feesChanged = cur.kind !== 'client' && edited.totalFees > 0 && edited.instalmentCount > 0
@@ -819,7 +823,7 @@ function Enquiries({ data, setData, onAdd, onConvert, askConfirm }) {
       <thead><tr><th>Name</th><th>Course Interested</th><th>Enquiry Date</th><th>Status</th><th>Follow-up</th><th>Note</th><th>Actions</th></tr></thead>
       <tbody>{list.map((e) => (
         <tr key={e.id}>
-          <td data-label="Name"><span><b>{e.name}</b>{e.phone && <span className="sub" style={{ display: 'block' }}>{e.phone}</span>}{e.source && <span className="pill unpaid" style={{ marginTop: 6 }}>{e.source}</span>}{e.convertedStudentId ? <span className="pill paid" style={{ marginTop: 6, marginLeft: e.source ? 6 : 0 }}>Enrolled ✓</span> : e.status === 'Admission Done' ? <span className="pill overdue" style={{ marginTop: 6, marginLeft: e.source ? 6 : 0 }}>Not Enrolled Yet</span> : null}</span></td>
+          <td data-label="Name"><span><b>{e.name}</b>{e.phone && <span className="sub" style={{ display: 'block' }}>{e.phone}</span>}{e.source && <span className="pill unpaid" style={{ marginTop: 6 }}>{e.source}</span>}{<span className={'pill ' + (hasAadhar(e) ? 'paid' : 'overdue')} style={{ marginTop: 6, marginLeft: e.source ? 6 : 0 }}>{aadharBadge(e)}</span>}{e.convertedStudentId ? <span className="pill paid" style={{ marginTop: 6, marginLeft: e.source ? 6 : 0 }}>Enrolled ✓</span> : e.status === 'Admission Done' ? <span className="pill overdue" style={{ marginTop: 6, marginLeft: e.source ? 6 : 0 }}>Not Enrolled Yet</span> : null}</span></td>
           <td data-label="Course">{e.course || '-'}</td>
           <td data-label="Enquiry Date">{fmtDate(e.date)}</td>
           <td data-label="Status">
@@ -882,13 +886,14 @@ function Enquiries({ data, setData, onAdd, onConvert, askConfirm }) {
 }
 
 function EnquiryForm({ save, close }) {
-  const [f, setF] = useState({ name: '', phone: '', course: '', date: todayISO(), status: 'New', note: '', followUpDate: todayISO() });
+  const [f, setF] = useState({ name: '', phone: '', aadharNumber: '', course: '', date: todayISO(), status: 'New', note: '', followUpDate: todayISO() });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   return (
-    <form onSubmit={(e) => { e.preventDefault(); if (f.name.trim()) save({ ...f, name: f.name.trim() }); }}>
+    <form onSubmit={(e) => { e.preventDefault(); if (!f.name.trim()) return; const aad = normalizeAadhar(f.aadharNumber); if (aad && !isValidAadhar(aad)) { window.alert('Please enter a valid 12-digit Aadhar number, or leave it blank.'); return; } save({ ...f, name: f.name.trim(), aadharNumber: aad }); }}>
       <h3>Add Enquiry</h3>
       <label>Full Name *</label><input required autoFocus value={f.name} onChange={set('name')} placeholder="Student / parent name" />
       <label>WhatsApp Number</label><input type="tel" inputMode="tel" autoComplete="tel" value={f.phone} onChange={set('phone')} placeholder="10-digit mobile number" />
+      <label>Aadhar Number</label><input inputMode="numeric" autoComplete="off" value={formatAadhar(f.aadharNumber)} onChange={(e) => setF({ ...f, aadharNumber: normalizeAadhar(e.target.value) })} placeholder="XXXX XXXX XXXX (12 digits)" maxLength={14} />
       <label>Course Interested</label><input value={f.course} onChange={set('course')} placeholder="e.g. 360 Digital Marketing" />
       <div className="grid2">
         <div><label>Date</label><input type="date" required value={f.date} onChange={set('date')} /></div>
@@ -1130,7 +1135,7 @@ function PeopleList({ kind, data, personStats, onAdd, onInvoice, onProfile, sele
           </div>
         </div>
         {!isStudent && <p className="sub" style={{ marginTop: 8 }}>{all.length} client(s) · {all.filter((p) => billingType(p) === 'Monthly').length} monthly · {all.filter((p) => billingType(p) === 'One-Time').length} one-time · {totalActive} active · {totalCompleted} completed. Tap a category to see only its clients.</p>}
-        {isStudent && <p className="sub" style={{ marginTop: 8 }}>{all.length} student(s) · {totalActive} active · {totalCompleted} completed. Tap a category to see only its students.</p>}
+        {isStudent && <p className="sub" style={{ marginTop: 8 }}>{all.length} student(s) · {totalActive} active · {totalCompleted} completed · <b style={{ color: missingAadharCount(all) ? '#c62828' : '#0a7d42' }}>{missingAadharCount(all)} Aadhar missing</b>. Tap a category to see only its students.</p>}
         <div style={{ height: 14 }} />
         <div className="category-grid">
           {cats.map((cat) => {
@@ -1161,8 +1166,8 @@ function PeopleList({ kind, data, personStats, onAdd, onInvoice, onProfile, sele
   }
 
   const inCategory = all.filter((p) => (isStudent ? inferCategory(p) : inferClientCategory(p)).toLowerCase() === selectedCategory.toLowerCase());
-  const list = filter === 'All' ? inCategory : (filter === 'Monthly' || filter === 'One-Time') ? inCategory.filter((p) => billingType(p) === filter) : inCategory.filter((p) => studentStatus(p) === filter);
-  const counts = { All: inCategory.length, Monthly: inCategory.filter((p) => billingType(p) === 'Monthly').length, 'One-Time': inCategory.filter((p) => billingType(p) === 'One-Time').length, Active: inCategory.filter((p) => studentStatus(p) === 'Active').length, Completed: inCategory.filter((p) => studentStatus(p) === 'Completed').length };
+  const list = filter === 'All' ? inCategory : filter === 'Aadhar Missing' ? inCategory.filter((p) => !hasAadhar(p)) : (filter === 'Monthly' || filter === 'One-Time') ? inCategory.filter((p) => billingType(p) === filter) : inCategory.filter((p) => studentStatus(p) === filter);
+  const counts = { All: inCategory.length, Monthly: inCategory.filter((p) => billingType(p) === 'Monthly').length, 'One-Time': inCategory.filter((p) => billingType(p) === 'One-Time').length, Active: inCategory.filter((p) => studentStatus(p) === 'Active').length, Completed: inCategory.filter((p) => studentStatus(p) === 'Completed').length, 'Aadhar Missing': missingAadharCount(inCategory) };
   return (
     <>
       {(
@@ -1178,7 +1183,7 @@ function PeopleList({ kind, data, personStats, onAdd, onInvoice, onProfile, sele
       <p className="sub" style={{ marginTop: 8 }}>{isStudent ? `${counts.All} student(s) in this category · ${counts.Active} active · ${counts.Completed} completed. ` : `${counts.All} client(s) in this category · ${counts.Monthly} monthly · ${counts['One-Time']} one-time · ${counts.Active} active · ${counts.Completed} completed. `}Tap any profile to see only that {isStudent ? "student's" : "client's"} fees, instalments and payments.</p>
       {(
         <div className="filter-row" role="group" aria-label="Filter by type and status">
-          {(isStudent ? ['All', 'Active', 'Completed'] : ['All', 'Monthly', 'One-Time', 'Active', 'Completed']).map((f) => (
+          {(isStudent ? ['All', 'Active', 'Completed', 'Aadhar Missing'] : ['All', 'Monthly', 'One-Time', 'Active', 'Completed']).map((f) => (
             <button key={f} type="button" className={'filter-btn' + (filter === f ? ' active' : '')} onClick={() => setFilter(f)}>{f} ({counts[f]})</button>
           ))}
         </div>
@@ -1201,7 +1206,7 @@ function PeopleList({ kind, data, personStats, onAdd, onInvoice, onProfile, sele
                   </div>
                   <span className="chev" aria-hidden="true">›</span>
                 </div>
-                {<div className="tag-row"><span className="tag">{isStudent ? inferCategory(p) : inferClientCategory(p)}</span>{!isStudent && <span className="tag">{billingType(p)}</span>}<span className={'pill ' + (studentStatus(p) === 'Completed' ? 'completed' : 'active-status')}>{studentStatus(p)}</span></div>}
+                {<div className="tag-row"><span className="tag">{isStudent ? inferCategory(p) : inferClientCategory(p)}</span>{!isStudent && <span className="tag">{billingType(p)}</span>}<span className={'pill ' + (studentStatus(p) === 'Completed' ? 'completed' : 'active-status')}>{studentStatus(p)}</span>{isStudent && <span className={'pill ' + (hasAadhar(p) ? 'paid' : 'overdue')}>{aadharBadge(p)}</span>}</div>}
                 <div className="money-row">
                   <div><span>Total</span><b>{inr(st.total)}</b></div>
                   <div><span>Paid</span><b className="green">{inr(st.paid)}</b></div>
@@ -1224,6 +1229,7 @@ function PeopleList({ kind, data, personStats, onAdd, onInvoice, onProfile, sele
 
 function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay, onDoc, onReceipt, onDeletePayment, onEditPayment, onToggleStatus, onEdit, onCertificate, upiId, onAskReview, onEditInvoice, onDeleteInvoice, onEditInstalments }) {
   const isStudent = p.kind !== 'client';
+  const [showAadhar, setShowAadhar] = useState(false);
   return (
     <>
       <div className="row between no-print">
@@ -1245,7 +1251,13 @@ function PersonProfile({ p, st, paidOf, statusOf, waLink, back, onInvoice, onPay
           <h1>{p.name}</h1>
           <p>{p.course || (isStudent ? 'Student' : 'Client')}{p.batch ? ' · ' + p.batch + ' batch' : ''}{isStudent && durationLabel(p) ? ' · ' + durationLabel(p) : ''}</p>
           <p className="hero-sub">{[p.studentId ? 'Student ID: ' + p.studentId : '', p.address, p.phone, p.startDate ? 'Started ' + fmtDate(p.startDate) : ''].filter(Boolean).join(' · ')}</p>
-          {<div className="tag-row hero-tags"><span className="tag light">{isStudent ? inferCategory(p) : inferClientCategory(p)}</span>{!isStudent && <span className="tag light">{billingType(p)}</span>}<span className={'pill ' + (studentStatus(p) === 'Completed' ? 'completed' : 'active-status')}>{studentStatus(p)}</span></div>}
+          {<div className="tag-row hero-tags"><span className="tag light">{isStudent ? inferCategory(p) : inferClientCategory(p)}</span>{!isStudent && <span className="tag light">{billingType(p)}</span>}<span className={'pill ' + (studentStatus(p) === 'Completed' ? 'completed' : 'active-status')}>{studentStatus(p)}</span>{isStudent && <span className={'pill ' + (hasAadhar(p) ? 'paid' : 'overdue')}>{aadharBadge(p)}</span>}</div>}
+          {isStudent && (
+            <p className="hero-sub" style={{ marginTop: 8 }}>
+              Aadhar Number: <b>{hasAadhar(p) ? (showAadhar ? formatAadhar(p.aadharNumber) : maskAadhar(p.aadharNumber)) : 'Not added yet — Edit Profile se add karo'}</b>
+              {hasAadhar(p) && <button type="button" className="btn small ghost" style={{ marginLeft: 10 }} onClick={() => setShowAadhar(!showAadhar)}>{showAadhar ? 'Hide' : 'Show'}</button>}
+            </p>
+          )}
         </div>
       </section>
       <div className="cards">
@@ -1334,7 +1346,7 @@ function PersonForm({ kind, save, close, categories = DEFAULT_CATEGORIES, preset
   const extraCategory = initialCategory || presetCat;
   const categoryOptions = extraCategory && !categories.some((c) => c.toLowerCase() === extraCategory.toLowerCase()) ? [extraCategory, ...categories] : categories;
   const [f, setF] = useState(editing ? {
-    kind, name: initial.name || '', phone: initial.phone || '', studentId: initial.studentId || '', course: initial.course || '',
+    kind, name: initial.name || '', phone: initial.phone || '', studentId: initial.studentId || '', aadharNumber: initial.aadharNumber || '', course: initial.course || '',
     durationMonths: durationMonths(initial) || '', batch: initial.batch || '', address: initial.address || '',
     totalFees: initialStats && initialStats.total > 0 ? initialStats.total : '',
     instalmentCount: initial.instalmentCount || (initialStats && initialStats.invs.length) || '',
@@ -1342,7 +1354,7 @@ function PersonForm({ kind, save, close, categories = DEFAULT_CATEGORIES, preset
     status: studentStatus(initial), billingType: billingType(initial),
   } : {
     kind,
-    name: (preset && preset.name) || '', phone: (preset && preset.phone) || '', studentId: '',
+    name: (preset && preset.name) || '', phone: (preset && preset.phone) || '', studentId: '', aadharNumber: (preset && preset.aadharNumber) || '',
     course: (preset && preset.course) || '', durationMonths: '', totalFees: (preset && preset.totalFees) || '', instalmentCount: (preset && preset.instalmentCount) || '',
     batch: (preset && preset.batch) || '', address: (preset && preset.address) || '',
     startDate: todayISO(),
@@ -1354,7 +1366,7 @@ function PersonForm({ kind, save, close, categories = DEFAULT_CATEGORIES, preset
   const feeCount = Math.min(60, Math.max(0, Math.round(Number(f.instalmentCount) || 0)));
   const feeSplit = kind === 'student' && feeTotal > 0 && feeCount >= 1 ? splitInstalments(feeTotal, feeCount) : [];
   return (
-    <form onSubmit={(e) => { e.preventDefault(); if (!f.name.trim()) return; const payload = { ...f, name: f.name.trim(), phone: (f.phone || '').trim(), studentId: (f.studentId || '').trim(), course: (f.course || '').trim(), batch: (f.batch || '').trim(), address: (f.address || '').trim() }; if (kind === 'student') { const n = Math.round(Number(f.durationMonths)); if (Number.isFinite(n) && n > 0) payload.durationMonths = n; else delete payload.durationMonths; const tf = Math.round(Number(f.totalFees)); const ic = Math.min(60, Math.round(Number(f.instalmentCount))); if (tf > 0 && !(ic >= 1)) { window.alert('Please enter Number of Instalments (e.g. 2, 3, 5 or 6) for the total fees.'); return; } if (ic >= 1 && !(tf > 0)) { window.alert('Please enter Total Fees for the instalments.'); return; } payload.totalFees = tf > 0 ? tf : 0; if (ic >= 1) payload.instalmentCount = ic; else delete payload.instalmentCount; } else { delete payload.durationMonths; delete payload.totalFees; delete payload.instalmentCount; } save(payload); }}>
+    <form onSubmit={(e) => { e.preventDefault(); if (!f.name.trim()) return; const aad = normalizeAadhar(f.aadharNumber); if (kind === 'student' && aad && !isValidAadhar(aad)) { window.alert('Please enter a valid 12-digit Aadhar number (XXXX XXXX XXXX), or leave it blank.'); return; } const payload = { ...f, name: f.name.trim(), phone: (f.phone || '').trim(), studentId: (f.studentId || '').trim(), aadharNumber: kind === 'student' ? aad : '', course: (f.course || '').trim(), batch: (f.batch || '').trim(), address: (f.address || '').trim() }; if (kind === 'student') { const n = Math.round(Number(f.durationMonths)); if (Number.isFinite(n) && n > 0) payload.durationMonths = n; else delete payload.durationMonths; const tf = Math.round(Number(f.totalFees)); const ic = Math.min(60, Math.round(Number(f.instalmentCount))); if (tf > 0 && !(ic >= 1)) { window.alert('Please enter Number of Instalments (e.g. 2, 3, 5 or 6) for the total fees.'); return; } if (ic >= 1 && !(tf > 0)) { window.alert('Please enter Total Fees for the instalments.'); return; } payload.totalFees = tf > 0 ? tf : 0; if (ic >= 1) payload.instalmentCount = ic; else delete payload.instalmentCount; } else { delete payload.durationMonths; delete payload.totalFees; delete payload.instalmentCount; } save(payload); }}>
       <h3>{editing ? 'Edit' : 'Add'} {kind === 'student' ? 'Student' : 'Client'}{editing ? ' Profile' : ''}</h3>
       <label>Full Name *</label><input required value={f.name} onChange={set('name')} placeholder="e.g. Student Name" />
       <label>WhatsApp Number</label><input type="tel" inputMode="tel" autoComplete="tel" value={f.phone} onChange={set('phone')} placeholder="10-digit mobile number" />
@@ -1376,6 +1388,7 @@ function PersonForm({ kind, save, close, categories = DEFAULT_CATEGORIES, preset
       )}
       <><label>{kind === 'student' ? 'Batch' : 'Group / Batch'}</label><input value={f.batch} onChange={set('batch')} placeholder={kind === 'student' ? 'Morning / Evening' : 'e.g. Monthly Clients'} /></>
       {kind === 'student' && <><label>Student ID (for Student Portal login)</label><input value={f.studentId} onChange={set('studentId')} placeholder="e.g. WD004" /></>}
+      {kind === 'student' && <><label>Aadhar Number</label><input inputMode="numeric" autoComplete="off" value={formatAadhar(f.aadharNumber)} onChange={(e) => setF({ ...f, aadharNumber: normalizeAadhar(e.target.value) })} placeholder="XXXX XXXX XXXX (12 digits)" maxLength={14} /><span className="sub" style={{ display: 'block', marginTop: 4 }}>Har student ka Aadhar number admission par zaroor lo. Ye sirf admin ko dikhega — invoice, receipt, WhatsApp ya student portal par nahi jayega.</span></>}
       <label>{kind === 'student' ? 'Admission Date' : 'Start Date'}</label><input type="date" value={f.startDate} onChange={set('startDate')} />
       <label>Address</label><input value={f.address} onChange={set('address')} placeholder="Area, Mumbra" />
       <div className="form-actions">
@@ -1832,6 +1845,9 @@ function TodaySummary({ isAgency, collectNow, data, onOpen }) {
       <div className="k" style={{ fontSize: 13, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '.04em' }}>Today</div>
       <div className="row" style={{ marginTop: 8, gap: 18 }}>
         <span><b style={{ color: duePeople.length ? '#c62828' : '#0a7d42' }}>{duePeople.length}</b> {isAgency ? 'client(s)' : 'student(s)'} payment pending this month · <b>{inr(dueAmount)}</b></span>
+        {!isAgency && <button type="button" className="name-link" onClick={() => onOpen('students')}>
+          <b style={{ color: missingAadharCount(data.people) ? '#c62828' : '#0a7d42' }}>{missingAadharCount(data.people)}</b> student(s) Aadhar missing
+        </button>}
         {!isAgency && <button type="button" className="name-link" onClick={() => onOpen('enquiries')}>
           <b style={{ color: followUps.length ? '#c62828' : '#0a7d42' }}>{followUps.length}</b> enquiry follow-up(s) due today/overdue
         </button>}

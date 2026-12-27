@@ -71,4 +71,12 @@ t('CCC order Excel Word PowerPoint Hardware Typing Email Canva Photoshop Browsin
   keys.forEach((k,i)=>assert.ok(out.topics[i].toLowerCase().includes(k.toLowerCase().split(' /')[0]),out.topics[i]));
   assert.equal(new Set(out.topics.map(x=>x.toLowerCase())).size,out.topics.length);
 });
+t('360 title stays, eyebrow/tagline vibe coding wording even in stored copy',()=>{
+  const phrase='Digital Marketing & Websites with Vibe Coding';
+  const old={...DEFAULT_COURSES[0],title:'Old Name',eyebrow:'Growth Ads',tagline:'Old tagline'};
+  const c=coursesOf({courses:[old]})[0];
+  assert.equal(c.title,'360 Digital Marketing');
+  assert.equal(c.eyebrow,phrase);
+  assert.ok(c.tagline.includes(phrase),c.tagline);
+});
 console.log(`\n${n}/${n} course tests passed`);

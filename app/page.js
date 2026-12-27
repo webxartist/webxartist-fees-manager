@@ -1718,9 +1718,8 @@ function Courses({ data, setData, askConfirm }) {
       <p className="sub">Har course ki poori detail — kya sikhaya jayega, duration, aur seekh kar future mein kya kar sakte hain. Admission par student ko ye detail dikhao ya WhatsApp par bhejo. Edit karne par admission form par bhi updated detail dikhegi.</p>
       <div className="course-grid-wrap">
         {courses.map((course) => {
-          const students = (data.people || []).filter((p) => p.kind !== 'client' && inferCategory(p) === course.category).length;
           return (
-            <CourseCard key={course.id} course={course} students={students} actions={(
+            <CourseCard key={course.id} course={course} actions={(
               <>
                 <button className="btn small ghost" onClick={() => shareCourse(course)}>{shared === course.id ? 'Opening WhatsApp…' : 'Share on WhatsApp'}</button>
                 <button className="btn small ghost" onClick={() => setEditing(course)}>✏️ Edit</button>

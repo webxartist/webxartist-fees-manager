@@ -70,7 +70,7 @@ export function CourseDetails({ course }) {
 }
 
 // actions: extra buttons (WhatsApp / Edit) rendered next to View Details.
-export default function CourseCard({ course, students = 0, actions = null, compact = false }) {
+export default function CourseCard({ course, actions = null, compact = false }) {
   const [open, setOpen] = useState(false);
   const preview = (course.topics || []).slice(0, 3);
   const style = {
@@ -88,7 +88,6 @@ export default function CourseCard({ course, students = 0, actions = null, compa
         <div className="course-meta-row">
           {course.duration && <span className="course-meta-chip">◷ {course.duration}</span>}
           <span className="course-meta-chip fees">{course.fees ? `Fees: ${course.fees}` : 'Fees: Admission par confirm'}</span>
-          {students > 0 && <span className="course-meta-chip">{students} student{students === 1 ? '' : 's'}</span>}
         </div>
         {preview.length > 0 && (
           <ul className="course-preview">

@@ -39,7 +39,7 @@ function HeroArt({ course }) {
 // Coloured icon chip per tool (brand-style initials, local CSS only).
 const TOOL_ICONS = [
   [/photoshop/i, 'Ps', '#001e36', '#31a8ff'], [/illustrator/i, 'Ai', '#330000', '#ff9a00'],
-  [/canva/i, 'C', '#00c4cc', '#ffffff'], [/coreldraw/i, 'Cd', '#39b54a', '#ffffff'],
+  [/canva/i, 'C', '#00c4cc', '#ffffff'], 
   [/ms excel|excel/i, 'X', '#217346', '#ffffff'], [/ms word|word/i, 'W', '#2b579a', '#ffffff'],
   [/powerpoint/i, 'P', '#d24726', '#ffffff'], [/ms office|microsoft office/i, 'O', '#d83b01', '#ffffff'],
   [/meta|facebook|instagram/i, 'M', '#0866ff', '#ffffff'], [/google ads/i, 'G', '#4285f4', '#ffffff'],

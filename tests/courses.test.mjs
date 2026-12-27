@@ -103,4 +103,17 @@ t('360 bottom topics/tools are Vibe Coding,HTML,CSS,JavaScript,React,Next.js in 
   assert.ok(c.topics.indexOf('Extra admin topic')<c.topics.length-6);
   assert.ok(c.topics.indexOf('Meta Ads basics')<c.topics.length-6);
 });
+t('graphic designing has no CorelDRAW/Core Draw in topics/tools, stored copy stripped',()=>{
+  const banned=/corel\s*draw|core\s*draw/i;
+  const check=(c)=>{assert.ok(!banned.test(JSON.stringify(c)),JSON.stringify(c.topics));assert.deepEqual(c.tools.slice(0,5),['MS Office','Canva','Photoshop','Illustrator','AI Tools'])};
+  check(coursesOf({}).find(c=>c.id==='course-graphic-designing'));
+  check(DEFAULT_COURSES.find(c=>c.id==='course-graphic-designing'));
+  const old={...DEFAULT_COURSES.find(c=>c.id==='course-graphic-designing'),
+    topics:['CorelDRAW — banners and print design','Core Draw basics','Canva design','Extra topic'],
+    tools:['CorelDRAW','Core Draw','Canva','Photoshop'],
+    overview:'Learn CorelDRAW print design',future:['CorelDRAW print shop work','Agency designer']};
+  const out=coursesOf({courses:[old]}).find(c=>c.id==='course-graphic-designing');
+  check(out);
+  assert.ok(out.topics.includes('Extra topic'));
+});
 console.log(`\n${n}/${n} course tests passed`);

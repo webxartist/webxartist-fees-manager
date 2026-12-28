@@ -1,0 +1,38 @@
+name: One-off unpack deploy
+on:
+  push:
+    paths:
+      - '.github/workflows/one-off-unpack.yml'
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack zip into repo
+        env:
+          ZIP: webxartist-fees-ads-leads-20261228-063550.zip
+        run: |
+          set -euo pipefail
+          test -f "$ZIP"
+          rm -rf /tmp/unpack && mkdir -p /tmp/unpack
+          unzip -q "$ZIP" -d /tmp/unpack
+          if [ "$(find /tmp/unpack -mindepth 1 -maxdepth 1 -type d | wc -l)" = "1" ] && [ "$(find /tmp/unpack -mindepth 1 -maxdepth 1 | wc -l)" = "1" ]; then
+            SRC="$(find /tmp/unpack -mindepth 1 -maxdepth 1 -type d)"
+          else
+            SRC=/tmp/unpack
+          fi
+          echo "Source dir: $SRC"
+          ls -la "$SRC"
+          rsync -a --delete --exclude='.git/' --exclude='.github/' --exclude="$ZIP" "$SRC"/ ./
+          rm -f "$ZIP"
+          rm -f .github/workflows/one-off-unpack.yml
+          rmdir .github/workflows 2>/dev/null || true
+          rmdir .github 2>/dev/null || true
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -m "Deploy fees ads leads update (unpack zip)" || echo "Nothing to commit"
+          git push

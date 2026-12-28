@@ -46,7 +46,7 @@ export async function POST(req) {
     // so status changes and deletes of known enquiries still work — a delete
     // in a fresh session removes it; only unseen new enquiries are preserved).
     const existing = await db.collection('ledger').findOne(
-      { _id: 'main' }, { projection: { 'data.enquiries': 1 } }
+      { _id: 'main' }, { projection: { 'data.enquiries': 1, 'data.adsLeads': 1 } }
     );
     const incoming = Array.isArray(body.data.enquiries) ? body.data.enquiries : [];
     const incomingIds = new Set(incoming.map((e) => e && e.id));
@@ -58,9 +58,18 @@ export async function POST(req) {
       ? existing.data.enquiries : [])
       .filter((e) => e && e.source === 'Online Admission Form' && !incomingIds.has(e.id)
         && (!knownIds || !knownIds.has(e.id)));
-    const data = serverOnly.length
+    // Same protection for Ads Leads arriving via /api/ads-lead webhook while
+    // the admin browser is open: unseen server ads leads are preserved.
+    const incomingAds = Array.isArray(body.data.adsLeads) ? body.data.adsLeads : [];
+    const incomingAdsIds = new Set(incomingAds.map((e) => e && e.id));
+    const knownAdsIds = Array.isArray(body.knownAdsLeadIds) ? new Set(body.knownAdsLeadIds) : null;
+    const serverOnlyAds = (existing && existing.data && Array.isArray(existing.data.adsLeads)
+      ? existing.data.adsLeads : [])
+      .filter((e) => e && !incomingAdsIds.has(e.id) && (!knownAdsIds || !knownAdsIds.has(e.id)));
+    let data = serverOnly.length
       ? { ...body.data, enquiries: [...incoming, ...serverOnly] }
       : body.data;
+    if (serverOnlyAds.length) data = { ...data, adsLeads: [...incomingAds, ...serverOnlyAds] };
     await db.collection('ledger').updateOne(
       { _id: 'main' },
       { $set: { data, updatedAt: new Date() } },

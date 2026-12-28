@@ -34,3 +34,17 @@ Without `MONGODB_URI` the app runs in **sample mode** with seed data, so you can
 - Use **Export CSV** on the dashboard anytime for an Excel backup.
 
 Website by WebXArtist · www.webxartist.com
+
+## Ads Leads (Google Ads + Meta Ads)
+Institute and Agency both have an **Ads Leads** section with Google Ads / Meta Ads tabs,
+status tracking (New → Contacted → Interested → Admission/Client), follow-up dates,
+WhatsApp button, CSV/JSON import, and convert to Enquiry/Student (Institute) or
+Lead/Client (Agency).
+
+Automatic lead capture webhook: `POST /api/ads-lead?section=institute&source=google`
+(or `section=agency&source=meta`). Set `ADS_LEAD_WEBHOOK_SECRET` in Vercel
+Environment Variables and send the same value as the `x-webhook-secret` header,
+Google Lead Form webhook key (`google_key`), or `?secret=`. Accepts generic JSON
+`{name, phone, course/service, campaign, ad, note}`, Google `user_column_data`,
+and Meta `field_data` payloads. Meta webhook verification uses
+`META_WEBHOOK_VERIFY_TOKEN` (or the webhook secret). Never put the secret in chat/GitHub.

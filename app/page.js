@@ -6,6 +6,7 @@ import { coursesOf, normalizeCourse } from '../lib/courses';
 import { trackingProgress, toggleTopic, addCustomTopic, courseForStudent } from '../lib/tracking';
 import { normalizeCertificate, certificateBody, shortCourseDuration, qrMatrix } from '../lib/certificate';
 import CourseCard from './course-card';
+import { ADS_SOURCES, ADS_STATUSES, adsCounts, adsLeadsOf, adsWaLink, mergeImportedAdsLeads, parseCsv, adsLeadToEnquiry, adsLeadToStudent, adsLeadToAgencyLead, adsLeadToClient, isOpenAdsLead, normSource } from '../lib/ads-leads';
 import { LEAD_STATUSES, LEAD_CATEGORIES, LEAD_SERVICES, leadWaLink, leadFollowUpsDue, mergeImportedLeads, leadToClient, isOpenLead } from '../lib/leads';
 import { allocatePayments, balanceOf as balanceOfAlloc, currentBill, invoiceStatus, isValidISODate, addMonthsISO, splitInstalments, regenerateSchedule, deleteInvoiceFromLedger, instalmentSummary, instalmentPlan } from '../lib/billing';
 
@@ -110,6 +111,7 @@ export default function Home() {
   const [loginBusy, setLoginBusy] = useState(false);
   const loaded = useRef(false);
   const knownEnquiryIds = useRef([]);
+  const knownAdsLeadIds = useRef([]);
   const loadState = () => fetch('/api/state').then((r) => {
     if (r.status === 401) { setAuthed(false); return null; }
     return r.json();
@@ -118,9 +120,10 @@ export default function Home() {
       const d = j.data;
       const arr = (v) => (Array.isArray(v) ? v : []);
       knownEnquiryIds.current = arr(d.enquiries).map((e) => e.id);
+      knownAdsLeadIds.current = arr(d.adsLeads).map((e) => e.id);
       setData({ ...d, people: arr(d.people), invoices: arr(d.invoices), payments: arr(d.payments),
         enquiries: arr(d.enquiries), expenses: arr(d.expenses), attendance: arr(d.attendance),
-        certificates: arr(d.certificates), courses: arr(d.courses), projects: arr(d.projects), quotations: arr(d.quotations), reports: arr(d.reports), leads: arr(d.leads),
+        certificates: arr(d.certificates), courses: arr(d.courses), projects: arr(d.projects), quotations: arr(d.quotations), reports: arr(d.reports), leads: arr(d.leads), adsLeads: arr(d.adsLeads),
         settings: { upiId: '', googleReviewLink: '', terms: '', ...(d.settings || {}) },
         counters: { person: 1, invoice: 1, payment: 1, invNo: 1, rctNo: 1, certNo: 1, qtNo: 1, ...(d.counters || {}) } });
       setMode(j.mode || 'sample'); setAuthed(true);
@@ -150,8 +153,8 @@ export default function Home() {
     if (!loaded.current || !authed) return;
     try { localStorage.setItem('webxartist-fees-v1', JSON.stringify(data)); } catch (e) {}
     const t = setTimeout(() => {
-      fetch('/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data, knownEnquiryIds: knownEnquiryIds.current }) })
-        .then((r) => { if (r.ok) knownEnquiryIds.current = (Array.isArray(data.enquiries) ? data.enquiries : []).map((e) => e.id); })
+      fetch('/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data, knownEnquiryIds: knownEnquiryIds.current, knownAdsLeadIds: knownAdsLeadIds.current }) })
+        .then((r) => { if (r.ok) { knownEnquiryIds.current = (Array.isArray(data.enquiries) ? data.enquiries : []).map((e) => e.id); knownAdsLeadIds.current = (Array.isArray(data.adsLeads) ? data.adsLeads : []).map((e) => e.id); } })
         .catch(() => {});
     }, 600);
     return () => clearTimeout(t);
@@ -346,10 +349,10 @@ export default function Home() {
 
   const isAgency = section === 'agency';
   const sectionKind = isAgency ? 'client' : 'student';
-  const TAB_ICONS = { dashboard: '▦', students: '👥', clients: '💼', enquiries: '✉️', projects: '🗂️', quotations: '🧾', reports: '📊', leads: '🎯', expenses: '💸', attendance: '✅', certificates: '🎓', courses: '📚', invoices: '📄', payments: '💳', settings: '⚙️' };
+  const TAB_ICONS = { dashboard: '▦', students: '👥', clients: '💼', enquiries: '✉️', projects: '🗂️', quotations: '🧾', reports: '📊', leads: '🎯', adsLeads: '📣', expenses: '💸', attendance: '✅', certificates: '🎓', courses: '📚', invoices: '📄', payments: '💳', settings: '⚙️' };
   const tabs = !section ? [] : isAgency
-    ? [['dashboard', 'Dashboard'], ['leads', 'Leads'], ['clients', 'Clients'], ['projects', 'Projects'], ['quotations', 'Quotations'], ['reports', 'Reports'], ['expenses', 'Expenses'], ['invoices', 'Invoices'], ['payments', 'Payments'], ['settings', 'Settings']]
-    : [['dashboard', 'Dashboard'], ['students', 'Students'], ['enquiries', 'Enquiries'], ['courses', 'Courses'], ['expenses', 'Expenses'], ['attendance', 'Attendance'], ['certificates', 'Certificates'], ['invoices', 'Invoices'], ['payments', 'Payments'], ['settings', 'Settings']];
+    ? [['dashboard', 'Dashboard'], ['adsLeads', 'Ads Leads'], ['leads', 'Leads'], ['clients', 'Clients'], ['projects', 'Projects'], ['quotations', 'Quotations'], ['reports', 'Reports'], ['expenses', 'Expenses'], ['invoices', 'Invoices'], ['payments', 'Payments'], ['settings', 'Settings']]
+    : [['dashboard', 'Dashboard'], ['students', 'Students'], ['enquiries', 'Enquiries'], ['adsLeads', 'Ads Leads'], ['courses', 'Courses'], ['expenses', 'Expenses'], ['attendance', 'Attendance'], ['certificates', 'Certificates'], ['invoices', 'Invoices'], ['payments', 'Payments'], ['settings', 'Settings']];
   // iOS bottom tab bar (mobile): Dashboard, Students/Clients,
   // Enquiries/Projects, More. Everything else lives in the More sheet;
   // desktop sidebar shows all tabs.
@@ -580,6 +583,8 @@ export default function Home() {
             })} />
         ) : tab === 'courses' ? (
           <Courses data={data} setData={setData} askConfirm={askConfirm} />
+        ) : tab === 'adsLeads' ? (
+          <AdsLeads data={data} setData={setData} askConfirm={askConfirm} section={section} />
         ) : tab === 'leads' ? (
           <Leads data={data} setData={setData} askConfirm={askConfirm} />
         ) : tab === 'projects' ? (
@@ -2072,6 +2077,7 @@ function TodaySummary({ isAgency, collectNow, data, onOpen }) {
   const followUps = (Array.isArray(data.enquiries) ? data.enquiries : [])
     .filter((e) => e.followUpDate && e.followUpDate <= today && e.status !== 'Admission Done' && e.status !== 'Not Interested');
   const leadFollowUps = leadFollowUpsDue(data.leads, today);
+  const ads = adsCounts(data.adsLeads, isAgency ? 'agency' : 'institute', today);
   const projects = (Array.isArray(data.projects) ? data.projects : [])
     .filter((pr) => pr.status !== 'Completed' && pr.deadline && pr.deadline <= today);
   return (
@@ -2088,6 +2094,9 @@ function TodaySummary({ isAgency, collectNow, data, onOpen }) {
         {isAgency && <button type="button" className="name-link" onClick={() => onOpen('leads')}>
           <b style={{ color: leadFollowUps.length ? '#c62828' : '#0a7d42' }}>{leadFollowUps.length}</b> lead follow-up(s) due today/overdue
         </button>}
+        <button type="button" className="name-link" onClick={() => onOpen('adsLeads')}>
+          📣 Google Ads <b>{ads.google}</b> ({ads.newGoogle} new) · Meta Ads <b>{ads.meta}</b> ({ads.newMeta} new) · <b style={{ color: ads.followUpDue ? '#c62828' : '#0a7d42' }}>{ads.followUpDue}</b> ads follow-up(s) due
+        </button>
         {isAgency && <button type="button" className="name-link" onClick={() => onOpen('projects')}>
           <b style={{ color: projects.length ? '#c62828' : '#0a7d42' }}>{projects.length}</b> project(s) due/overdue
         </button>}
@@ -2096,6 +2105,153 @@ function TodaySummary({ isAgency, collectNow, data, onOpen }) {
   );
 }
 
+
+// ---------- Ads Leads (Google Ads + Meta Ads, Institute & Agency) ----------
+function AdsLeads({ data, setData, askConfirm, section }) {
+  const isAgency = section === 'agency';
+  const today = todayISO();
+  const all = adsLeadsOf(data.adsLeads, section);
+  const counts = adsCounts(data.adsLeads, section, today);
+  const [sourceTab, setSourceTab] = useState('All');
+  const [statusFilter, setStatusFilter] = useState('All');
+  const [search, setSearch] = useState('');
+  const [msg, setMsg] = useState('');
+  const empty = { name: '', phone: '', email: '', courseService: '', source: 'Google Ads', campaign: '', ad: '', date: today, status: 'New', followUpDate: today, note: '' };
+  const [f, setF] = useState(empty);
+  const [editId, setEditId] = useState(null);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const patch = (id, p) => setData((d) => ({ ...d, adsLeads: (d.adsLeads || []).map((x) => x.id === id ? { ...x, ...p } : x) }));
+  const save = (e) => {
+    e.preventDefault();
+    if (!f.name.trim() && !f.phone.trim()) return;
+    const rec = { ...f, name: f.name.trim(), phone: f.phone.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, ''), section };
+    if (editId) patch(editId, rec);
+    else setData((d) => ({ ...d, adsLeads: [...(Array.isArray(d.adsLeads) ? d.adsLeads : []), { ...rec, id: Date.now() }] }));
+    setF(empty); setEditId(null); setMsg('Ads lead save ho gaya.');
+  };
+  const convert = (lead, to) => {
+    if (lead.convertedId) { setMsg(lead.name + ' already convert ho chuka hai (' + (lead.convertedTo || '') + ').'); return; }
+    setData((d) => {
+      let next = { ...d };
+      let convertedId = null;
+      if (to === 'Enquiry') { const rec = adsLeadToEnquiry(lead, Date.now(), today); convertedId = rec.id; next.enquiries = [...(d.enquiries || []), rec]; }
+      else if (to === 'Student') { const rec = adsLeadToStudent(lead, d.counters.person, today); convertedId = rec.id; next.people = [...d.people, rec]; next.counters = { ...d.counters, person: d.counters.person + 1 }; }
+      else if (to === 'Lead') { const rec = adsLeadToAgencyLead(lead, Date.now(), today); convertedId = rec.id; next.leads = [...(d.leads || []), rec]; }
+      else if (to === 'Client') { const rec = adsLeadToClient(lead, d.counters.person, today); convertedId = rec.id; next.people = [...d.people, rec]; next.counters = { ...d.counters, person: d.counters.person + 1 }; }
+      next.adsLeads = (d.adsLeads || []).map((x) => x.id === lead.id ? { ...x, status: 'Admission/Client', convertedId, convertedTo: to } : x);
+      return next;
+    });
+    setMsg(lead.name + ' -> ' + to + ' convert ho gaya.');
+  };
+  const importFile = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      let incoming;
+      if (/\.csv$/i.test(file.name) || !/^\s*[[{]/.test(text)) incoming = parseCsv(text);
+      else { const j = JSON.parse(text); incoming = Array.isArray(j) ? j : (j.adsLeads || j.leads || []); }
+      let result;
+      setData((d) => {
+        result = mergeImportedAdsLeads(d.adsLeads, incoming, { section, source: sourceTab === 'All' ? 'Google Ads' : sourceTab, date: today, followUpDate: today });
+        return { ...d, adsLeads: result.leads };
+      });
+      setTimeout(() => setMsg(result ? `${result.added} ads lead(s) add ho gaye, ${result.skipped} duplicate/skip.` : 'Import ho gaya.'), 50);
+    } catch (err) { setMsg('Import fail — sahi CSV/JSON file select karo.'); }
+  };
+  const list = all.filter((l) =>
+    (sourceTab === 'All' || normSource(l.source) === sourceTab) &&
+    (statusFilter === 'All' || (statusFilter === 'Follow-up Due' ? isOpenAdsLead(l) && l.followUpDate && l.followUpDate <= today : l.status === statusFilter)) &&
+    (!search || `${l.name} ${l.phone} ${l.courseService} ${l.campaign} ${l.ad}`.toLowerCase().includes(search.toLowerCase())))
+    .sort((a, b) => (a.status === 'Not Interested') - (b.status === 'Not Interested') || String(a.followUpDate || '9999').localeCompare(String(b.followUpDate || '9999')) || b.id - a.id);
+  const pill = (l) => l.status === 'Admission/Client' ? 'paid' : l.status === 'Not Interested' ? 'completed' : (l.followUpDate && l.followUpDate <= today && isOpenAdsLead(l)) ? 'overdue' : 'unpaid';
+  return (
+    <>
+      <h2 style={{ marginTop: 0 }}>📣 {isAgency ? 'Agency' : 'Institute'} Ads Leads ({all.length})</h2>
+      <p className="sub">Google Ads aur Meta Ads se aayi leads yahan track karo — campaign, ad, status aur follow-up ke saath. {isAgency ? 'Client bane toh Lead/Client mein convert karo.' : 'Admission ho toh Enquiry/Student mein convert karo.'}</p>
+      <div className="cards grid gap-4">
+        <div className="card"><div className="k">🔵 Google Ads Leads</div><div className="v">{counts.google}</div><div className="s">{counts.newGoogle} new</div></div>
+        <div className="card"><div className="k">🟣 Meta Ads Leads</div><div className="v">{counts.meta}</div><div className="s">{counts.newMeta} new</div></div>
+        <div className="card"><div className="k">Follow-up Due</div><div className="v">{counts.followUpDue}</div><div className="s">Aaj / overdue</div></div>
+        <div className="card"><div className="k">{isAgency ? 'Client Bane' : 'Admission Hue'}</div><div className="v">{counts.converted}</div><div className="s">Ads se convert</div></div>
+      </div>
+      {msg && <div className="card" style={{ borderLeft: '6px solid #0a7d42' }}>{msg}</div>}
+      <div className="row" style={{ marginTop: 16, gap: 8, flexWrap: 'wrap' }}>
+        {[['All', `All Ads Leads (${counts.total})`], ['Google Ads', `🔵 Google Ads (${counts.google})`], ['Meta Ads', `🟣 Meta Ads (${counts.meta})`]].map(([k, label]) => (
+          <button key={k} type="button" className={'btn small' + (sourceTab === k ? '' : ' ghost')} onClick={() => setSourceTab(k)}>{label}</button>
+        ))}
+      </div>
+      <form className="card" style={{ marginTop: 16 }} onSubmit={save}>
+        <h3 style={{ marginTop: 0 }}>{editId ? 'Edit Ads Lead' : 'Add Ads Lead'}</h3>
+        <div className="grid2">
+          <div><label>Name *</label><input value={f.name} onChange={set('name')} placeholder="Lead ka naam" /></div>
+          <div><label>WhatsApp / Phone</label><input value={f.phone} onChange={set('phone')} placeholder="10 digit number" inputMode="tel" /></div>
+          <div><label>{isAgency ? 'Service Interest' : 'Course Interest'}</label><input value={f.courseService} onChange={set('courseService')} placeholder={isAgency ? 'e.g. Website, Google Ads' : 'e.g. 360 Digital Marketing'} /></div>
+          <div><label>Source</label><select value={f.source} onChange={set('source')}>{ADS_SOURCES.map((c) => <option key={c}>{c}</option>)}</select></div>
+          <div><label>Campaign</label><input value={f.campaign} onChange={set('campaign')} placeholder="Campaign name" /></div>
+          <div><label>Ad / Ad Group</label><input value={f.ad} onChange={set('ad')} placeholder="Ad name" /></div>
+          <div><label>Lead Date</label><input type="date" value={f.date} onChange={set('date')} /></div>
+          <div><label>Status</label><select value={f.status} onChange={set('status')}>{ADS_STATUSES.map((c) => <option key={c}>{c}</option>)}</select></div>
+          <div><label>Follow-up Date</label><input type="date" value={f.followUpDate} onChange={set('followUpDate')} /></div>
+          <div><label>Email (optional)</label><input value={f.email} onChange={set('email')} placeholder="Email" inputMode="email" /></div>
+        </div>
+        <label>Note</label>
+        <textarea rows="2" value={f.note} onChange={set('note')} placeholder="Baat kya hui, budget, next step..." />
+        <div className="form-actions">
+          <button className="btn" type="submit">{editId ? 'Save Changes' : 'Add Ads Lead'}</button>
+          {editId && <button className="btn ghost" type="button" onClick={() => { setEditId(null); setF(empty); }}>Cancel Edit</button>}
+          <label className="btn ghost" style={{ cursor: 'pointer' }}>Import CSV / JSON
+            <input type="file" accept=".csv,.json,text/csv,application/json" onChange={importFile} style={{ display: 'none' }} /></label>
+        </div>
+        <p className="sub" style={{ marginTop: 10 }}>Automatic capture: Google/Meta lead form webhook <b>/api/ads-lead?section={section}&amp;source={sourceTab === 'Meta Ads' ? 'meta' : 'google'}</b> par lead bhejega (secret Vercel setting mein hai). CSV columns: name, phone, course/service, source, campaign, ad, date, status, follow_up_date, note.</p>
+      </form>
+      <div className="row" style={{ marginTop: 16, gap: 8, flexWrap: 'wrap' }}>
+        {['All', ...ADS_STATUSES, 'Follow-up Due'].map((st) => (
+          <button key={st} type="button" className={'btn small' + (statusFilter === st ? '' : ' ghost')} onClick={() => setStatusFilter(st)}>
+            {st} ({st === 'All' ? adsLeadsOf(all, null, sourceTab).length : st === 'Follow-up Due' ? adsLeadsOf(all, null, sourceTab).filter((l) => isOpenAdsLead(l) && l.followUpDate && l.followUpDate <= today).length : adsLeadsOf(all, null, sourceTab).filter((l) => l.status === st).length})
+          </button>
+        ))}
+      </div>
+      <div style={{ marginTop: 12 }}><label>Search</label><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Name, number, course/service, campaign..." /></div>
+      {list.length === 0 ? <p style={{ color: '#64748b', marginTop: 16 }}>Is tab mein koi ads lead nahi hai. Upar se add karo ya CSV/JSON import karo.</p> : (
+        <div className="table-wrap" style={{ marginTop: 16 }}><table className="table">
+          <thead><tr><th>Lead</th><th>Source / Campaign</th><th>{isAgency ? 'Service' : 'Course'}</th><th>Status</th><th>Follow-up</th><th>Note</th><th>Actions</th></tr></thead>
+          <tbody>{list.map((l) => (
+            <tr key={l.id}>
+              <td data-label="Lead"><b>{l.name || '-'}</b>{l.phone && <span className="sub" style={{ display: 'block' }}>{l.phone}</span>}<span className="sub" style={{ display: 'block' }}>{fmtDate(l.date)}</span></td>
+              <td data-label="Source / Campaign"><span className="pill unpaid">{normSource(l.source) === 'Meta Ads' ? '🟣 Meta Ads' : '🔵 Google Ads'}</span>
+                {l.campaign && <span className="sub" style={{ display: 'block', marginTop: 4 }}>{l.campaign}</span>}
+                {l.ad && <span className="sub" style={{ display: 'block' }}>{l.ad}</span>}</td>
+              <td data-label={isAgency ? 'Service' : 'Course'}>{l.courseService || '-'}</td>
+              <td data-label="Status"><span className={'pill ' + pill(l)}>{l.status}</span>
+                <select value={l.status} onChange={(e) => patch(l.id, { status: e.target.value })} style={{ marginTop: 6 }}>
+                  {ADS_STATUSES.map((st) => <option key={st}>{st}</option>)}
+                </select></td>
+              <td data-label="Follow-up">
+                <input type="date" value={l.followUpDate || ''} onChange={(e) => patch(l.id, { followUpDate: e.target.value })} />
+                {l.followUpDate && <span className="sub" style={{ display: 'block' }}>{fmtDate(l.followUpDate)}</span>}
+              </td>
+              <td data-label="Note" style={{ whiteSpace: 'pre-line' }}>{l.note || '-'}</td>
+              <td data-label="Actions" className="cell-actions"><div className="actions">
+                {l.phone && <a className="btn small" href={adsWaLink(l)} target="_blank" rel="noreferrer" onClick={() => { if (l.status === 'New') patch(l.id, { status: 'Contacted' }); }}>WhatsApp</a>}
+                {l.convertedId ? <span className="pill paid">{l.convertedTo} ✓</span> : isAgency ? (<>
+                  <button className="btn small ghost" onClick={() => convert(l, 'Lead')}>Convert to Lead</button>
+                  <button className="btn small ghost" onClick={() => convert(l, 'Client')}>Convert to Client</button>
+                </>) : (<>
+                  <button className="btn small ghost" onClick={() => convert(l, 'Enquiry')}>Convert to Enquiry</button>
+                  <button className="btn small ghost" onClick={() => convert(l, 'Student')}>Convert to Student</button>
+                </>)}
+                <button className="btn small ghost" onClick={() => { setEditId(l.id); setF({ name: l.name || '', phone: l.phone || '', email: l.email || '', courseService: l.courseService || '', source: normSource(l.source), campaign: l.campaign || '', ad: l.ad || '', date: l.date || today, status: l.status || 'New', followUpDate: l.followUpDate || today, note: l.note || '' }); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Edit</button>
+                <button className="btn small ghost" onClick={() => askConfirm(`Delete ads lead ${l.name}?`, () => setData((d) => ({ ...d, adsLeads: (d.adsLeads || []).filter((x) => x.id !== l.id) })))}>Delete</button>
+              </div></td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+    </>
+  );
+}
 
 // ---------- Agency: Leads ----------
 function Leads({ data, setData, askConfirm }) {

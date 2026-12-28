@@ -6,6 +6,7 @@ import { coursesOf, normalizeCourse } from '../lib/courses';
 import { trackingProgress, toggleTopic, addCustomTopic, courseForStudent } from '../lib/tracking';
 import { normalizeCertificate, certificateBody, shortCourseDuration, qrMatrix } from '../lib/certificate';
 import CourseCard from './course-card';
+import { LEAD_STATUSES, LEAD_CATEGORIES, LEAD_SERVICES, leadWaLink, leadFollowUpsDue, mergeImportedLeads, leadToClient, isOpenLead } from '../lib/leads';
 import { allocatePayments, balanceOf as balanceOfAlloc, currentBill, invoiceStatus, isValidISODate, addMonthsISO, splitInstalments, regenerateSchedule, deleteInvoiceFromLedger, instalmentSummary, instalmentPlan } from '../lib/billing';
 
 const BUSINESS = {
@@ -119,7 +120,7 @@ export default function Home() {
       knownEnquiryIds.current = arr(d.enquiries).map((e) => e.id);
       setData({ ...d, people: arr(d.people), invoices: arr(d.invoices), payments: arr(d.payments),
         enquiries: arr(d.enquiries), expenses: arr(d.expenses), attendance: arr(d.attendance),
-        certificates: arr(d.certificates), courses: arr(d.courses), projects: arr(d.projects), quotations: arr(d.quotations), reports: arr(d.reports),
+        certificates: arr(d.certificates), courses: arr(d.courses), projects: arr(d.projects), quotations: arr(d.quotations), reports: arr(d.reports), leads: arr(d.leads),
         settings: { upiId: '', googleReviewLink: '', terms: '', ...(d.settings || {}) },
         counters: { person: 1, invoice: 1, payment: 1, invNo: 1, rctNo: 1, certNo: 1, qtNo: 1, ...(d.counters || {}) } });
       setMode(j.mode || 'sample'); setAuthed(true);
@@ -345,9 +346,9 @@ export default function Home() {
 
   const isAgency = section === 'agency';
   const sectionKind = isAgency ? 'client' : 'student';
-  const TAB_ICONS = { dashboard: '▦', students: '👥', clients: '💼', enquiries: '✉️', projects: '🗂️', quotations: '🧾', reports: '📊', expenses: '💸', attendance: '✅', certificates: '🎓', courses: '📚', invoices: '📄', payments: '💳', settings: '⚙️' };
+  const TAB_ICONS = { dashboard: '▦', students: '👥', clients: '💼', enquiries: '✉️', projects: '🗂️', quotations: '🧾', reports: '📊', leads: '🎯', expenses: '💸', attendance: '✅', certificates: '🎓', courses: '📚', invoices: '📄', payments: '💳', settings: '⚙️' };
   const tabs = !section ? [] : isAgency
-    ? [['dashboard', 'Dashboard'], ['clients', 'Clients'], ['projects', 'Projects'], ['quotations', 'Quotations'], ['reports', 'Reports'], ['expenses', 'Expenses'], ['invoices', 'Invoices'], ['payments', 'Payments'], ['settings', 'Settings']]
+    ? [['dashboard', 'Dashboard'], ['leads', 'Leads'], ['clients', 'Clients'], ['projects', 'Projects'], ['quotations', 'Quotations'], ['reports', 'Reports'], ['expenses', 'Expenses'], ['invoices', 'Invoices'], ['payments', 'Payments'], ['settings', 'Settings']]
     : [['dashboard', 'Dashboard'], ['students', 'Students'], ['enquiries', 'Enquiries'], ['courses', 'Courses'], ['expenses', 'Expenses'], ['attendance', 'Attendance'], ['certificates', 'Certificates'], ['invoices', 'Invoices'], ['payments', 'Payments'], ['settings', 'Settings']];
   // iOS bottom tab bar (mobile): Dashboard, Students/Clients,
   // Enquiries/Projects, More. Everything else lives in the More sheet;
@@ -579,6 +580,8 @@ export default function Home() {
             })} />
         ) : tab === 'courses' ? (
           <Courses data={data} setData={setData} askConfirm={askConfirm} />
+        ) : tab === 'leads' ? (
+          <Leads data={data} setData={setData} askConfirm={askConfirm} />
         ) : tab === 'projects' ? (
           <Projects data={data} setData={setData} askConfirm={askConfirm} />
         ) : tab === 'quotations' ? (
@@ -2068,6 +2071,7 @@ function TodaySummary({ isAgency, collectNow, data, onOpen }) {
   const dueAmount = duePeople.reduce((s, r) => s + r.pendingAmount, 0);
   const followUps = (Array.isArray(data.enquiries) ? data.enquiries : [])
     .filter((e) => e.followUpDate && e.followUpDate <= today && e.status !== 'Admission Done' && e.status !== 'Not Interested');
+  const leadFollowUps = leadFollowUpsDue(data.leads, today);
   const projects = (Array.isArray(data.projects) ? data.projects : [])
     .filter((pr) => pr.status !== 'Completed' && pr.deadline && pr.deadline <= today);
   return (
@@ -2081,11 +2085,134 @@ function TodaySummary({ isAgency, collectNow, data, onOpen }) {
         {!isAgency && <button type="button" className="name-link" onClick={() => onOpen('enquiries')}>
           <b style={{ color: followUps.length ? '#c62828' : '#0a7d42' }}>{followUps.length}</b> enquiry follow-up(s) due today/overdue
         </button>}
+        {isAgency && <button type="button" className="name-link" onClick={() => onOpen('leads')}>
+          <b style={{ color: leadFollowUps.length ? '#c62828' : '#0a7d42' }}>{leadFollowUps.length}</b> lead follow-up(s) due today/overdue
+        </button>}
         {isAgency && <button type="button" className="name-link" onClick={() => onOpen('projects')}>
           <b style={{ color: projects.length ? '#c62828' : '#0a7d42' }}>{projects.length}</b> project(s) due/overdue
         </button>}
       </div>
     </div>
+  );
+}
+
+
+// ---------- Agency: Leads ----------
+function Leads({ data, setData, askConfirm }) {
+  const all = Array.isArray(data.leads) ? data.leads : [];
+  const today = todayISO();
+  const [filter, setFilter] = useState('All');
+  const [catFilter, setCatFilter] = useState('All');
+  const [search, setSearch] = useState('');
+  const [msg, setMsg] = useState('');
+  const empty = { name: '', phone: '', category: 'Salon', area: '', address: '', service: 'Website', status: 'New', followUpDate: today, note: '' };
+  const [f, setF] = useState(empty);
+  const [editId, setEditId] = useState(null);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const patch = (id, p) => setData((d) => ({ ...d, leads: (d.leads || []).map((x) => x.id === id ? { ...x, ...p } : x) }));
+  const save = (e) => {
+    e.preventDefault();
+    if (!f.name.trim()) return;
+    const rec = { ...f, name: f.name.trim(), phone: f.phone.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '') };
+    if (editId) patch(editId, rec);
+    else setData((d) => ({ ...d, leads: [...(Array.isArray(d.leads) ? d.leads : []), { ...rec, id: Date.now(), source: 'Manual', createdAt: today }] }));
+    setF(empty); setEditId(null);
+  };
+  const convert = (lead) => {
+    if (lead.convertedClientId) { setMsg(lead.name + ' already client hai.'); return; }
+    setData((d) => {
+      const client = leadToClient(lead, d.counters.person, today);
+      return { ...d, people: [...d.people, client],
+        counters: { ...d.counters, person: d.counters.person + 1 },
+        leads: (d.leads || []).map((x) => x.id === lead.id ? { ...x, status: 'Client', convertedClientId: client.id } : x) };
+    });
+    setMsg(lead.name + ' client ban gaya — Clients section mein hai. Invoice wahan se banao.');
+  };
+  const importFile = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const incoming = JSON.parse(await file.text());
+      let result;
+      setData((d) => { result = mergeImportedLeads(d.leads, Array.isArray(incoming) ? incoming : incoming.leads, today); return { ...d, leads: result.leads }; });
+      setTimeout(() => setMsg(result ? `${result.added} lead(s) add ho gaye, ${result.skipped} duplicate/skip.` : 'Import ho gaya.'), 50);
+    } catch (err) { setMsg('Import fail — sahi JSON file select karo.'); }
+  };
+  const counts = { All: all.length };
+  LEAD_STATUSES.forEach((st) => { counts[st] = all.filter((l) => l.status === st).length; });
+  counts['Follow-up Due'] = leadFollowUpsDue(all, today).length;
+  const cats = ['All', ...new Set(all.map((l) => l.category).filter(Boolean))];
+  const list = all.filter((l) =>
+    (filter === 'All' || (filter === 'Follow-up Due' ? isOpenLead(l) && l.followUpDate && l.followUpDate <= today : l.status === filter)) &&
+    (catFilter === 'All' || l.category === catFilter) &&
+    (!search || `${l.name} ${l.area} ${l.phone} ${l.category}`.toLowerCase().includes(search.toLowerCase())))
+    .sort((a, b) => (a.status === 'Not Interested') - (b.status === 'Not Interested') || String(a.followUpDate || '9999').localeCompare(String(b.followUpDate || '9999')));
+  const pill = (l) => l.status === 'Client' ? 'paid' : l.status === 'Not Interested' ? 'completed' : (l.followUpDate && l.followUpDate <= today && isOpenLead(l)) ? 'overdue' : 'unpaid';
+  return (
+    <>
+      <h2 style={{ marginTop: 0 }}>Agency Leads ({all.length})</h2>
+      <p className="sub">Businesses jinko website / ads chahiye. WhatsApp pitch bhejo, status badlo, follow-up date rakho. Client bane toh Convert karo. Din ke 10–15 message se zyada nahi.</p>
+      {msg && <div className="card" style={{ borderLeft: '6px solid #0a7d42' }}>{msg}</div>}
+      <form className="card" onSubmit={save}>
+        <h3 style={{ marginTop: 0 }}>{editId ? 'Edit Lead' : 'Add Lead'}</h3>
+        <div className="grid2">
+          <div><label>Business Name *</label><input required value={f.name} onChange={set('name')} placeholder="e.g. Havglow Salon" /></div>
+          <div><label>WhatsApp Number</label><input value={f.phone} onChange={set('phone')} placeholder="10 digit number" inputMode="tel" /></div>
+          <div><label>Category</label><select value={f.category} onChange={set('category')}>{LEAD_CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select></div>
+          <div><label>Area / City</label><input value={f.area} onChange={set('area')} placeholder="e.g. Vashi, Navi Mumbai" /></div>
+          <div><label>Service Interest</label><select value={f.service} onChange={set('service')}>{LEAD_SERVICES.map((c) => <option key={c}>{c}</option>)}</select></div>
+          <div><label>Status</label><select value={f.status} onChange={set('status')}>{LEAD_STATUSES.map((c) => <option key={c}>{c}</option>)}</select></div>
+          <div><label>Follow-up Date</label><input type="date" value={f.followUpDate} onChange={set('followUpDate')} /></div>
+          <div><label>Address</label><input value={f.address} onChange={set('address')} placeholder="Shop address" /></div>
+        </div>
+        <label>Note</label>
+        <textarea rows="2" value={f.note} onChange={set('note')} placeholder="Website nahi hai, reply kya aaya, demo bheja, etc." />
+        <div className="form-actions">
+          <button className="btn" type="submit">{editId ? 'Save Changes' : 'Add Lead'}</button>
+          {editId && <button className="btn ghost" type="button" onClick={() => { setEditId(null); setF(empty); }}>Cancel Edit</button>}
+          <label className="btn ghost" style={{ cursor: 'pointer' }}>Import Leads JSON
+            <input type="file" accept=".json,application/json" onChange={importFile} style={{ display: 'none' }} /></label>
+        </div>
+      </form>
+      <div className="row" style={{ marginTop: 16, gap: 8, flexWrap: 'wrap' }}>
+        {['All', ...LEAD_STATUSES, 'Follow-up Due'].map((st) => (
+          <button key={st} type="button" className={'btn small' + (filter === st ? '' : ' ghost')} onClick={() => setFilter(st)}>{st} ({counts[st] || 0})</button>
+        ))}
+      </div>
+      <div className="grid2" style={{ marginTop: 12 }}>
+        <div><label>Category Filter</label><select value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>{cats.map((c) => <option key={c}>{c}</option>)}</select></div>
+        <div><label>Search</label><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Name, area, number..." /></div>
+      </div>
+      {list.length === 0 ? <p style={{ color: '#64748b', marginTop: 16 }}>Is filter mein koi lead nahi hai.</p> : (
+        <div className="table-wrap" style={{ marginTop: 16 }}><table className="table">
+          <thead><tr><th>Business</th><th>Category / Area</th><th>Service</th><th>Status</th><th>Follow-up</th><th>Note</th><th>Actions</th></tr></thead>
+          <tbody>{list.map((l) => (
+            <tr key={l.id}>
+              <td data-label="Business"><b>{l.name}</b>{l.phone && <span className="sub" style={{ display: 'block' }}>{l.phone}</span>}</td>
+              <td data-label="Category / Area">{l.category}<span className="sub" style={{ display: 'block' }}>{l.area}</span></td>
+              <td data-label="Service">{l.service}</td>
+              <td data-label="Status"><span className={'pill ' + pill(l)}>{l.status}</span>
+                <select value={l.status} onChange={(e) => patch(l.id, { status: e.target.value })} style={{ marginTop: 6 }}>
+                  {LEAD_STATUSES.map((st) => <option key={st}>{st}</option>)}
+                </select></td>
+              <td data-label="Follow-up">
+                <input type="date" value={l.followUpDate || ''} onChange={(e) => patch(l.id, { followUpDate: e.target.value })} />
+                {l.followUpDate && <span className="sub" style={{ display: 'block' }}>{fmtDate(l.followUpDate)}</span>}
+              </td>
+              <td data-label="Note" style={{ whiteSpace: 'pre-line' }}>{l.note || '-'}</td>
+              <td data-label="Actions" className="cell-actions"><div className="actions">
+                {l.phone && <a className="btn small" href={leadWaLink(l)} target="_blank" rel="noreferrer" onClick={() => { if (l.status === 'New') patch(l.id, { status: 'Message Sent' }); }}>WhatsApp Pitch</a>}
+                {!l.convertedClientId && l.status !== 'Not Interested' && <button className="btn small ghost" onClick={() => convert(l)}>Convert to Client</button>}
+                {l.convertedClientId && <span className="pill paid">Client ✓</span>}
+                <button className="btn small ghost" onClick={() => { setEditId(l.id); setF({ name: l.name || '', phone: l.phone || '', category: l.category || 'Other', area: l.area || '', address: l.address || '', service: l.service || 'Website', status: l.status || 'New', followUpDate: l.followUpDate || today, note: l.note || '' }); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Edit</button>
+                <button className="btn small ghost" onClick={() => askConfirm(`Delete lead ${l.name}?`, () => setData((d) => ({ ...d, leads: (d.leads || []).filter((x) => x.id !== l.id) })))}>Delete</button>
+              </div></td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+    </>
   );
 }
 

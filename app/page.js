@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { SEED } from '../lib/seed';
 import { normalizeAadhar, isValidAadhar, formatAadhar, maskAadhar, hasAadhar, aadharBadge, missingAadharCount } from '../lib/aadhar';
 import { coursesOf, normalizeCourse } from '../lib/courses';
+import { servicesOf, normalizeService } from '../lib/services';
 import { trackingProgress, toggleTopic, addCustomTopic, courseForStudent } from '../lib/tracking';
 import { normalizeCertificate, certificateBody, shortCourseDuration, qrMatrix } from '../lib/certificate';
 import CourseCard from './course-card';
@@ -123,7 +124,7 @@ export default function Home() {
       knownAdsLeadIds.current = arr(d.adsLeads).map((e) => e.id);
       setData({ ...d, people: arr(d.people), invoices: arr(d.invoices), payments: arr(d.payments),
         enquiries: arr(d.enquiries), expenses: arr(d.expenses), attendance: arr(d.attendance),
-        certificates: arr(d.certificates), courses: arr(d.courses), projects: arr(d.projects), quotations: arr(d.quotations), reports: arr(d.reports), leads: arr(d.leads), adsLeads: arr(d.adsLeads),
+        certificates: arr(d.certificates), courses: arr(d.courses), services: arr(d.services), projects: arr(d.projects), quotations: arr(d.quotations), reports: arr(d.reports), leads: arr(d.leads), adsLeads: arr(d.adsLeads),
         settings: { upiId: '', googleReviewLink: '', terms: '', ...(d.settings || {}) },
         counters: { person: 1, invoice: 1, payment: 1, invNo: 1, rctNo: 1, certNo: 1, qtNo: 1, ...(d.counters || {}) } });
       setMode(j.mode || 'sample'); setAuthed(true);
@@ -349,9 +350,9 @@ export default function Home() {
 
   const isAgency = section === 'agency';
   const sectionKind = isAgency ? 'client' : 'student';
-  const TAB_ICONS = { dashboard: '▦', students: '👥', clients: '💼', enquiries: '✉️', projects: '🗂️', quotations: '🧾', reports: '📊', leads: '🎯', adsLeads: '📣', expenses: '💸', attendance: '✅', certificates: '🎓', courses: '📚', invoices: '📄', payments: '💳', settings: '⚙️' };
+  const TAB_ICONS = { dashboard: '▦', students: '👥', clients: '💼', enquiries: '✉️', projects: '🗂️', quotations: '🧾', reports: '📊', leads: '🎯', adsLeads: '📣', expenses: '💸', attendance: '✅', certificates: '🎓', courses: '📚', services: '🚀', invoices: '📄', payments: '💳', settings: '⚙️' };
   const tabs = !section ? [] : isAgency
-    ? [['dashboard', 'Dashboard'], ['adsLeads', 'Ads Leads'], ['leads', 'Leads'], ['clients', 'Clients'], ['projects', 'Projects'], ['quotations', 'Quotations'], ['reports', 'Reports'], ['expenses', 'Expenses'], ['invoices', 'Invoices'], ['payments', 'Payments'], ['settings', 'Settings']]
+    ? [['dashboard', 'Dashboard'], ['adsLeads', 'Ads Leads'], ['leads', 'Leads'], ['clients', 'Clients'], ['services', 'Services'], ['projects', 'Projects'], ['quotations', 'Quotations'], ['reports', 'Reports'], ['expenses', 'Expenses'], ['invoices', 'Invoices'], ['payments', 'Payments'], ['settings', 'Settings']]
     : [['dashboard', 'Dashboard'], ['students', 'Students'], ['enquiries', 'Enquiries'], ['adsLeads', 'Ads Leads'], ['courses', 'Courses'], ['expenses', 'Expenses'], ['attendance', 'Attendance'], ['certificates', 'Certificates'], ['invoices', 'Invoices'], ['payments', 'Payments'], ['settings', 'Settings']];
   // iOS bottom tab bar (mobile): Dashboard, Students/Clients,
   // Enquiries/Projects, More. Everything else lives in the More sheet;
@@ -583,6 +584,8 @@ export default function Home() {
             })} />
         ) : tab === 'courses' ? (
           <Courses data={data} setData={setData} askConfirm={askConfirm} />
+        ) : tab === 'services' ? (
+          <Services data={data} setData={setData} askConfirm={askConfirm} />
         ) : tab === 'adsLeads' ? (
           <AdsLeads data={data} setData={setData} askConfirm={askConfirm} section={section} />
         ) : tab === 'leads' ? (
@@ -1789,6 +1792,69 @@ function Courses({ data, setData, askConfirm }) {
   );
 }
 
+
+// Agency Services catalogue — same stylish card as institute Courses.
+// 360 Digital Marketing monthly package for ALL types of business.
+// Stored in data.services; price blank = "Enquiry par confirm".
+function Services({ data, setData, askConfirm }) {
+  const services = servicesOf(data);
+  const [editing, setEditing] = useState(null);
+  const [shared, setShared] = useState('');
+  const [pdfBusy, setPdfBusy] = useState('');
+  const [pdfMsg, setPdfMsg] = useState('');
+  const servicePdf = async (service, mode) => {
+    setPdfBusy(service.id + mode); setPdfMsg('');
+    try {
+      const pdfLib = await import('../lib/pdf');
+      const { blob, fileName } = await pdfLib.buildCourseCardPdf({ business: BUSINESS, course: service });
+      if (mode === 'share') {
+        const r = await pdfLib.sharePdf(blob, fileName, service.title + ' — WebXArtist Agency', service.title + ' monthly package — WebXArtist Agency, Mumbra. Website: https://www.webxartist.com');
+        setPdfMsg(r === 'shared' ? 'PDF card share ho gaya ✓' : r === 'cancelled' ? '' : 'Share support nahi hai — PDF card download ho gaya, wahan se WhatsApp par bhej do.');
+      } else { pdfLib.downloadPdf(blob, fileName); setPdfMsg('PDF card download ho gaya ✓'); }
+    } catch (e) { setPdfMsg('PDF card nahi bana, dobara try karo.'); }
+    setPdfBusy('');
+  };
+  const saveService = (service) => {
+    const clean = normalizeService(service);
+    setData((d) => {
+      const existing = servicesOf(d);
+      const next = existing.some((x) => x.id === clean.id)
+        ? existing.map((x) => (x.id === clean.id ? clean : x))
+        : [...existing, clean];
+      return { ...d, services: next };
+    });
+    setEditing(null);
+  };
+  const shareService = async (service) => {
+    const text = `Hello, thank you for your enquiry.\n\nWebXArtist Agency — ${service.title} (${service.duration}${service.fees ? ', Price: ' + service.fees : ''})\n${service.tagline}\n\nWhat is included:\n${service.topics.map((t) => '- ' + t).join('\n')}\n\nThis package is for all types of business. Please let us know a suitable time to discuss.\nCall/WhatsApp: +91 81694 13149\nWebsite: www.webxartist.com`;
+    window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+    setShared(service.id); setTimeout(() => setShared(''), 2500);
+  };
+  return (
+    <>
+      <div className="row between" style={{ flexWrap: 'wrap', gap: 10 }}>
+        <h2 style={{ margin: 0 }}>Services</h2>
+        <button className="btn" onClick={() => setEditing({ id: 'service-' + Date.now(), kind: 'service', title: '', category: '', tagline: '', duration: 'Monthly Package', fees: '', overview: '', whoFor: '', topics: [], tools: [], future: [], roles: [] })}>+ Add Service</button>
+      </div>
+      <p className="sub">Agency ka complete monthly package — har type ke business ke liye. Client ko ye card dikhao, PDF WhatsApp par bhejo, ya price confirm karke Edit se card par daal do.</p>
+      {pdfMsg && <p className="sub" style={{ color: '#047857', fontWeight: 700 }}>{pdfMsg}</p>}
+      <div className="course-grid-wrap">
+        {services.map((service) => (
+          <CourseCard key={service.id} course={service} actions={(
+            <>
+              <button className="btn small" disabled={!!pdfBusy} onClick={() => servicePdf(service, 'share')}>{pdfBusy === service.id + 'share' ? 'PDF ban raha hai…' : 'Share PDF Card'}</button>
+              <button className="btn small ghost" disabled={!!pdfBusy} onClick={() => servicePdf(service, 'download')}>{pdfBusy === service.id + 'download' ? 'PDF ban raha hai…' : 'Download PDF Card'}</button>
+              <button className="btn small ghost" onClick={() => shareService(service)}>{shared === service.id ? 'Opening WhatsApp…' : 'WhatsApp Text'}</button>
+              <button className="btn small ghost" onClick={() => setEditing(service)}>✏️ Edit</button>
+            </>
+          )} />
+        ))}
+      </div>
+      {editing && <CourseForm initial={editing} close={() => setEditing(null)} save={saveService} />}
+    </>
+  );
+}
+
 function CourseForm({ initial, close, save }) {
   const [f, setF] = useState({
     ...initial,
@@ -1796,28 +1862,29 @@ function CourseForm({ initial, close, save }) {
     future: (initial.future || []).join('\n'), roles: (initial.roles || []).join('\n'),
   });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const isService = initial.kind === 'service';
   const submit = (e) => {
     e.preventDefault();
-    if (!f.title.trim()) { alert('Course title is required.'); return; }
+    if (!f.title.trim()) { alert(isService ? 'Service title is required.' : 'Course title is required.'); return; }
     save({ ...f, category: f.category.trim() || f.title.trim() });
   };
   return (
     <div className="modal-bg" onClick={close}>
       <form className="modal" onClick={(e) => e.stopPropagation()} onSubmit={submit} style={{ maxHeight: '92dvh', overflowY: 'auto' }}>
-        <h3>{initial.title ? 'Edit Course' : 'Add Course'}</h3>
-        <label>Course Title *<input value={f.title} onChange={set('title')} required placeholder="e.g. 360 Digital Marketing" /></label>
-        <label>Category (student category se match)<input value={f.category} onChange={set('category')} placeholder="e.g. 360 Digital Marketing" /></label>
+        <h3>{isService ? (initial.title ? 'Edit Service' : 'Add Service') : (initial.title ? 'Edit Course' : 'Add Course')}</h3>
+        <label>{isService ? 'Service Title *' : 'Course Title *'}<input value={f.title} onChange={set('title')} required placeholder="e.g. 360 Digital Marketing" /></label>
+        <label>{isService ? 'Category' : 'Category (student category se match)'}<input value={f.category} onChange={set('category')} placeholder="e.g. 360 Digital Marketing" /></label>
         <label>Tagline<input value={f.tagline} onChange={set('tagline')} placeholder="Become a Digital Marketer" /></label>
-        <label>Duration<input value={f.duration} onChange={set('duration')} placeholder="e.g. 6 months" /></label>
-        <label>Fees (card par dikhegi, khaali chhodo toh "Admission par confirm")<input value={f.fees || ''} onChange={set('fees')} placeholder="e.g. Rs. 25,000" /></label>
+        <label>{isService ? 'Package Type' : 'Duration'}<input value={f.duration} onChange={set('duration')} placeholder="e.g. 6 months" /></label>
+        <label>{isService ? 'Price (card par dikhegi, khaali chhodo toh "Enquiry par confirm")' : 'Fees (card par dikhegi, khaali chhodo toh "Admission par confirm")'}<input value={f.fees || ''} onChange={set('fees')} placeholder="e.g. Rs. 25,000" /></label>
         <label>Overview<textarea rows="3" value={f.overview} onChange={set('overview')} /></label>
-        <label>Who can join<textarea rows="2" value={f.whoFor} onChange={set('whoFor')} /></label>
-        <label>What you will learn (ek line = ek topic)<textarea rows="8" value={f.topics} onChange={set('topics')} /></label>
-        <label>Tools (ek line = ek tool)<textarea rows="4" value={f.tools} onChange={set('tools')} /></label>
-        <label>After this course, you can (ek line = ek point)<textarea rows="5" value={f.future} onChange={set('future')} /></label>
-        <label>Career roles (ek line = ek role)<textarea rows="4" value={f.roles} onChange={set('roles')} /></label>
+        <label>{isService ? 'For whom (kis business ke liye)' : 'Who can join'}<textarea rows="2" value={f.whoFor} onChange={set('whoFor')} /></label>
+        <label>{isService ? 'What is included (ek line = ek point)' : 'What you will learn (ek line = ek topic)'}<textarea rows="8" value={f.topics} onChange={set('topics')} /></label>
+        <label>{isService ? 'Platforms & tools (ek line = ek tool)' : 'Tools (ek line = ek tool)'}<textarea rows="4" value={f.tools} onChange={set('tools')} /></label>
+        <label>{isService ? 'Benefits for your business (ek line = ek point)' : 'After this course, you can (ek line = ek point)'}<textarea rows="5" value={f.future} onChange={set('future')} /></label>
+        <label>{isService ? 'Business types (ek line = ek type)' : 'Career roles (ek line = ek role)'}<textarea rows="4" value={f.roles} onChange={set('roles')} /></label>
         <div className="row" style={{ marginTop: 16 }}>
-          <button type="submit" className="btn navy">Save Course</button>
+          <button type="submit" className="btn navy">{isService ? 'Save Service' : 'Save Course'}</button>
           <button type="button" className="btn ghost" onClick={close}>Cancel</button>
         </div>
       </form>

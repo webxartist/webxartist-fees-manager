@@ -51,7 +51,8 @@ const TOOL_ICONS = [
   [/github/i, 'GH', '#24292e', '#ffffff'], [/vercel/i, 'V', '#000000', '#ffffff'],
   [/whatsapp/i, 'WA', '#25d366', '#ffffff'], [/email|internet/i, '@', '#7c3aed', '#ffffff'],
   [/browser|browsing/i, '◎', '#0ea5e9', '#ffffff'], [/typing/i, '⌨', '#475569', '#ffffff'],
-  [/drive/i, 'D', '#34a853', '#ffffff'],
+  [/drive/i, 'D', '#34a853', '#ffffff'], [/seo|aeo|geo/i, 'SEO', '#0b3d91', '#ffffff'],
+  [/^websites$/i, '</>', '#2563eb', '#ffffff'],
 ];
 export function ToolChip({ tool }) {
   const hit = TOOL_ICONS.find(([re]) => re.test(tool));
@@ -76,21 +77,22 @@ function DetailBlock({ title, items, accent }) {
 }
 
 export function CourseDetails({ course }) {
+  const isService = course.kind === 'service';
   return (
     <div className="course-details">
       {course.overview && <p className="course-overview">{course.overview}</p>}
-      {course.whoFor && <p className="course-who"><b>Who can join:</b> {course.whoFor}</p>}
-      <DetailBlock title="What you will learn" items={course.topics} accent={course.accent} />
+      {course.whoFor && <p className="course-who"><b>{isService ? 'For whom:' : 'Who can join:'}</b> {course.whoFor}</p>}
+      <DetailBlock title={isService ? 'What is included' : 'What you will learn'} items={course.topics} accent={course.accent} />
       {course.tools && course.tools.length > 0 && (
         <div className="course-detail-block">
-          <h4><span style={{ background: course.accent2 }} />Tools you will use</h4>
+          <h4><span style={{ background: course.accent2 }} />{isService ? 'Platforms & tools' : 'Tools you will use'}</h4>
           <div className="course-chip-row course-tools-row">{course.tools.map((t) => <ToolChip key={t} tool={t} />)}</div>
         </div>
       )}
-      <DetailBlock title="After this course, you can" items={course.future} accent={course.accent2} />
+      <DetailBlock title={isService ? 'Benefits for your business' : 'After this course, you can'} items={course.future} accent={course.accent2} />
       {course.roles && course.roles.length > 0 && (
         <div className="course-detail-block">
-          <h4><span style={{ background: course.accent3 }} />Career roles</h4>
+          <h4><span style={{ background: course.accent3 }} />{isService ? 'For all types of business' : 'Career roles'}</h4>
           <div className="course-chip-row">{course.roles.map((r) => <span key={r} className="course-role-chip">{r}</span>)}</div>
         </div>
       )}
@@ -116,7 +118,9 @@ export default function CourseCard({ course, actions = null, compact = false }) 
         {course.tagline && <p className="course-tagline">{course.tagline}</p>}
         <div className="course-meta-row">
           {course.duration && <span className="course-meta-chip">◷ {course.duration}</span>}
-          <span className="course-meta-chip fees">{course.fees ? `Fees: ${course.fees}` : 'Fees: Admission par confirm'}</span>
+          <span className="course-meta-chip fees">{course.kind === 'service'
+            ? (course.fees ? `Price: ${course.fees}` : 'Price: Enquiry par confirm')
+            : (course.fees ? `Fees: ${course.fees}` : 'Fees: Admission par confirm')}</span>
         </div>
         {preview.length > 0 && (
           <ul className="course-preview">
